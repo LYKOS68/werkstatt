@@ -26,6 +26,8 @@ esac
 RUN_ID="${GITHUB_RUN_ID:-local-$(date -u +%Y%m%dT%H%M%SZ)}"
 LOG_DIR="${LOG_DIR:-$ROOT/.pipeline-logs}"
 mkdir -p "$LOG_DIR"
+command -v go >/dev/null 2>&1 || { echo "ERROR: go toolchain missing" >&2; exit 127; }
+command -v python3 >/dev/null 2>&1 || { echo "ERROR: python3 missing (used for JSON log encoding)" >&2; exit 127; }
 LOG_FILE="$LOG_DIR/run-$RUN_ID.jsonl"
 CONSOLE_FILE="$LOG_DIR/console-$RUN_ID.log"
 SUMMARY_FILE="$LOG_DIR/summary-$RUN_ID.md"
