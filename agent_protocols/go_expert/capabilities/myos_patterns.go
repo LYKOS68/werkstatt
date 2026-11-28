@@ -287,13 +287,13 @@ func (l *JSONLogger) LogErr(level, component, event, message string, fields map[
 		return errors.New("logger is not initialized")
 	}
 	record := LogRecord{
-		Time: time.Now().UTC().Format(time.RFC3339Nano),
-		RunID: l.runID,
-		Level: level,
+		Time:      time.Now().UTC().Format(time.RFC3339Nano),
+		RunID:     l.runID,
+		Level:     level,
 		Component: component,
-		Event: event,
-		Message: message,
-		Fields: fields,
+		Event:     event,
+		Message:   message,
+		Fields:    fields,
 	}
 	data, err := json.Marshal(record)
 	if err != nil {
