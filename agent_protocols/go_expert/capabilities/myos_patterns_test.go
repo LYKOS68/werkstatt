@@ -100,7 +100,7 @@ func TestRectClampKeepsSizeWhenPossible(t *testing.T) {
 
 func TestJSONLoggerWritesStructuredLine(t *testing.T) {
 	var buf bytes.Buffer
-	logger := NewJSONLogger(&buf)
+	logger := NewJSONLoggerWithRunID(&buf, "run-test-01")
 	if err := logger.LogErr("info", "build", "started", "pipeline started", map[string]any{"commit": "abc"}); err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestJSONLoggerWritesStructuredLine(t *testing.T) {
 	if err := json.Unmarshal(line, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Level != "info" || got.Component != "build" || got.Event != "started" || got.Fields["commit"] != "abc" {
+	if got.Level != "info" || got.RunID != "run-test-01" || got.Component != "build" || got.Event != "started" || got.Fields["commit"] != "abc" {
 		t.Fatalf("unexpected record: %+v", got)
 	}
 }
