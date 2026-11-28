@@ -1,10 +1,5 @@
-**Bla Bla Bla**
 
-* **Intro**
-Bla, bla, bla, bla, bla
-Bla, bla, bla, bla, bla
-
-* **Refrain**
+* **HOOK = 8 BARS**
 Bla, bla, bla, bla, bla  
 Alle machen bla, bla, bla, bla, bla
 Jeder hat einen Plan, doch keiner fängt ihn an
@@ -14,8 +9,8 @@ Bla, bla, bla, bla, bla
 Alle machen bla, bla, bla, bla, bla
 Jeder hat keinen Plan, wie man Pläne planen kann!
 Nichts getan, aber alle Mann am Masterplan, Masterplan!
-
-* **Strophe 1**
+---
+* **PART 1 = 12 BARS**
 Sag mir, wer plant hat?
 Wie Hunde seid ihr auf Schwanzjagd
 Einfach dumm verdammt, sag mir, was das?
@@ -30,29 +25,25 @@ Wer erkennt, was in Wirklich noch stimmt?
 Mit Plan bist du begrenzt, aber ohne so wie blind!
 Komisch, denn es sind, z, zu viele ohne Sinn
 Sag mir, wo bringt es uns hin, in den Illusionen drin?
-
-* **Pre-Chorus**
-Ein Plan oder kein Plan? Einen oder keinen, man
-Ich will nur, dass du weißt, man,
-Hast du einen Plan oder kein Plan? 
-
-Ein Plan oder kein Plan?
-Ich will nur, dass du weißt, man,
-Hast du kein Plan, oder ein Plan?
-Wähl´ zwischen den Seiten
-
-* **Refrain**
-Bla, bla, bla, bla, bla
+---
+* **PRE-HOOK = 8 BARS**
+Ein Plan oder kein Plan? Einen oder keinen, 
+man Ich will nur, dass du weißt, man, Hast du einen Plan oder kein Plan? 
+Ein Plan oder kein Plan? Ich will nur, dass du weißt, man,
+Hast du kein Plan, oder ein Plan? Wähl´ zwischen den Seitn!
+---
+* **HOOK = 8 BARS**
+Bla, bla, bla, bla, bla  
 Alle machen bla, bla, bla, bla, bla
-Jeder hat einen Plan, doch keiner fängt ihn an.
-Nichts getan, aber alle Mann ein Plan.
+Jeder hat einen Plan, doch keiner fängt ihn an
+Nichts getan, aber alle Mann ein´ Plan!
 
-Bla, bla, bla, bla, bla
+Bla, bla, bla, bla, bla 
 Alle machen bla, bla, bla, bla, bla
-Jeder hat keinen Plan, wie man Pläne planen kann.
+Jeder hat keinen Plan, wie man Pläne planen kann!
 Nichts getan, aber alle Mann am Masterplan, Masterplan!
-
-* **Strophe 2**
+---
+**PART 2 = 16 BARS**
 Ein Plan oder kein Plan?
 Du weißt langsam, ist Zeit man!
 Weil jeder sich gerne kleinmacht,
@@ -72,9 +63,3 @@ Oh sag, was bleibt dann?
 Die meisten Leute sind ohne Plan!
 Viele Leute nur Komiker!
 Doch verdammt, ist mir so egal!
-
-* **Outro**
-Bla, bla, bla, bla, bla  
-Alle machen bla, bla, bla, bla, bla
-Jeder hat einen Plan, doch keiner fängt ihn an!
-Sieh dir an, nichts getan, doch alle Mann ein Plan!!
