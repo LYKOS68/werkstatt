@@ -6,9 +6,11 @@
 package capabilities
 
 import (
+	"encoding/json"
 	"errors"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // ErrUnknownKind is returned when a dispatcher has no handler for a message kind.
@@ -297,7 +299,7 @@ func (l *JSONLogger) LogErr(level, component, event, message string, fields map[
 	if err != nil {
 		return err
 	}
-	data = append(data, '\\n')
+	data = append(data, '\n')
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	_, err = l.w.Write(data)
