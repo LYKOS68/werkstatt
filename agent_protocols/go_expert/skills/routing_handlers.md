@@ -12,6 +12,7 @@ Diese Tabelle ist verbindlich. Eine Route, die hier nicht steht, gibt es nicht.
 | GET | `/api/vowels` | `handleVowels` | 200 | Übersicht ohne Wörter (`[]vowelInfo`) |
 | GET | `/api/vowels/{id}` | `handleVowel(false)` | 200 | ein Vokal (`vowelInfo`) |
 | GET | `/api/vowels/{id}/words` | `handleVowel(true)` | 200 | Wörter eines Vokals (`[]string`) |
+| GET | `/api/agent-token` | `handleAgentToken` | 200 | Agent-Token (`agentToken`), `Cache-Control: no-store`; fehlt → 404 |
 | alle | `/api/` (Rest) | `handleAPIFallback` | – | 404 oder 405 als JSON-Fehler |
 | alle | `/` | `http.FileServer("web")` | 200 | Dateien aus `web/` |
 | GET | `/agent?token=…` (Port 8001, `main.go agent`) | `websocket.Server{Handshake: handshake(token), Handler: session}` | 101 | WebSocket, Protokoll in `json_serialization.md`; fremder Origin oder falsches Agent-Token → 403 |

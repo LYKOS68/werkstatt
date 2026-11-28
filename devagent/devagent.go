@@ -145,7 +145,7 @@ func Serve(addr string) error {
 	if err != nil {
 		return fmt.Errorf("INIT_FAILED: %w", err)
 	}
-	fmt.Fprintf(os.Stderr, "agent: im Browser einmal öffnen: http://localhost:8000/#token=%s\n", token)
+	fmt.Fprintln(os.Stderr, "agent: Token bereit, die Seite holt es über /api/agent-token")
 	srv := websocket.Server{Handshake: handshake(token), Handler: websocket.Handler(session)}
 	mux := http.NewServeMux()
 	mux.Handle("GET /agent", srv)
@@ -175,19 +175,39 @@ func handshake(token string) func(*websocket.Config, *http.Request) error {
 	}
 }
 
-// loadToken prefers WERKSTATT_TOKEN, otherwise keeps one random token in the user config dir,
-// so it survives restarts and the browser does not need a new link every time.
-func loadToken() (string, error) {
+func tokenPath() (string, error) {
+	dir, err := os.UserConfigDir()
+	return filepath.Join(dir, "werkstatt", "agent.token"), err
+}
+
+// ReadToken returns the agent token without creating it; the web server hands it to its own page,
+// which other sites cannot read because the response carries no CORS header.
+func ReadToken() (string, error) {
 	if t := os.Getenv("WERKSTATT_TOKEN"); t != "" {
 		return t, nil
 	}
-	dir, err := os.UserConfigDir()
+	path, err := tokenPath()
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, "werkstatt", "agent.token")
-	if b, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(b))) >= 32 {
-		return strings.TrimSpace(string(b)), nil
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	if t := strings.TrimSpace(string(b)); len(t) >= 32 {
+		return t, nil
+	}
+	return "", errors.New("agent token too short")
+}
+
+// loadToken keeps one random token in the user config dir, so it survives restarts.
+func loadToken() (string, error) {
+	if t, err := ReadToken(); err == nil {
+		return t, nil
+	}
+	path, err := tokenPath()
+	if err != nil {
+		return "", err
 	}
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {

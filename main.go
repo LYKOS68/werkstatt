@@ -65,6 +65,11 @@ type vowelData struct {
 	Classes wordClasses `json:"classes"`
 }
 
+// agentToken lets the page served from here open the agent socket without a manual link.
+type agentToken struct {
+	Token string `json:"token"`
+}
+
 type apiError struct {
 	Error string `json:"error"`
 }
@@ -203,6 +208,17 @@ func handleAPIFallback(w http.ResponseWriter, r *http.Request) {
 }
 
 // serve exposes web/ and the REST API on localhost:8000.
+func handleAgentToken(w http.ResponseWriter, r *http.Request) {
+	t, err := devagent.ReadToken()
+	if err != nil {
+		writeError(w, http.StatusNotFound, "agent token not found, start the agent first")
+		return
+	}
+	// no-store keeps the token out of every cache, it is only meant for this one page load.
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, agentToken{Token: t})
+}
+
 func serve() {
 	mux := http.NewServeMux()
 	// "/" without method: "GET /" would conflict with the method-less "/api/" fallback.
@@ -216,6 +232,7 @@ func serve() {
 	mux.HandleFunc("GET /api/vowels", handleVowels)
 	mux.HandleFunc("GET /api/vowels/{id}", handleVowel(false))
 	mux.HandleFunc("GET /api/vowels/{id}/words", handleVowel(true))
+	mux.HandleFunc("GET /api/agent-token", handleAgentToken)
 	mux.HandleFunc("/api/", handleAPIFallback)
 	panic(http.ListenAndServe("localhost:8000", mux))
 }

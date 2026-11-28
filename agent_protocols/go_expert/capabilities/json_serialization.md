@@ -47,6 +47,20 @@ type wordClasses struct {
 - `classes` partitioniert `words` vollständig: jedes Wort in genau einer Klasse, Reihenfolge wie `words`.
 - Alle vier Klassen immer vorhanden, leer als `[]`.
 
+### `agentToken`
+
+```go
+type agentToken struct {
+	Token string `json:"token"`
+}
+```
+
+```json
+{ "token": "d0…9ff" }
+```
+
+Kein CORS-Header: nur die Seite von `localhost:8000` kann die Antwort lesen.
+
 ### Wortarten-Datei `docs/word_classes.json`
 
 Objekt Wort → Klasse (`noun` | `verb` | `adj` | `other`), Schlüssel sortiert (Go `map`-Marshalling).

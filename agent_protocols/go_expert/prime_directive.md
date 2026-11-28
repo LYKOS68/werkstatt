@@ -156,6 +156,7 @@ In `details` stehen die harten Fakten: Dateipfad, Zeile, Compiler-Meldung.
    - `GET /api/vowels`: nur Übersicht (Vokal, ID, Anzahl)
    - `GET /api/vowels/{id}`: ein Vokal
    - `GET /api/vowels/{id}/words`: ein Vokal samt Wörtern
+   - `GET /api/agent-token`: Agent-Token für die eigene Seite
    - Fehler der API immer als JSON: `{"error": "..."}`
 8. **Fehler zurückgeben, nicht verschlucken.** `err` wird geprüft und an den Aufrufer weitergereicht oder als HTTP-Fehler beantwortet.
 9. **Kommentare erklären das Warum**, nicht das Was. Kurz, auf Englisch, so wie im bestehenden Code.

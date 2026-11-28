@@ -211,12 +211,15 @@ const onAgentMessage = m => {
   }
 }
 
+let lastAgentState = ''
 const agent = connectAgent({
   onMessage: onAgentMessage,
   onState: s => {
-    const label = { open: 'bereit', closed: 'getrennt · Bridge aus oder Token falsch', notoken: 'kein Token' }[s]
+    const label = { open: 'bereit', closed: 'getrennt · Bridge aus', notoken: 'Bridge aus' }[s]
     setChatState(s === 'open' ? 'open' : 'closed', label)
-    if (s === 'notoken') addEntry('stderr', 'Kein Token: den Link mit #token= aus der Ausgabe von „go run main.go agent“ einmal öffnen')
+    // Reconnects repeat the state every 2 s; the hint is only logged when it changes.
+    if (s !== lastAgentState && s !== 'open') addEntry('stderr', 'Agent nicht erreichbar: go run main.go agent starten')
+    lastAgentState = s
     cancelBtn.hidden = true
   },
 })
@@ -227,7 +230,7 @@ const sendChat = () => {
   if (!text) return
   const read = text.match(/^\/(?:lies|read)\s+(\S+)$/)
   const msg = read ? { type: 'read', path: read[1] } : { type: 'prompt', backend: backendSel.value, text }
-  if (!agent.send(msg)) return addEntry('stderr', 'Agent nicht erreichbar: go run main.go agent, dann den Link mit #token aus dessen Ausgabe öffnen')
+  if (!agent.send(msg)) return addEntry('stderr', 'Agent nicht erreichbar: go run main.go agent')
   addEntry('user', text)
   chatInput.value = ''
 }

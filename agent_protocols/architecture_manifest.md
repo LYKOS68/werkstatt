@@ -30,7 +30,7 @@ opencode.json           Instruction-Bündel: Reihenfolge der Ladeschritte (Quell
 
 web/index.html          Werkzeugleiste (Wortart-Filter, Linienstil, Kantenstatus), Fenster-Vorlage mit 4 Ankern (Slot 0)
 └── web/app.js          Vokal-Sprung ohne a/e/i/o, Filter nach Wortart, Kantenstatus, Agent-Chat (Log in sessionStorage)
-    ├── web/api.js      → HTTP → main.go serve (/api/...); connectAgent → WebSocket → main.go agent (/agent?token=…)
+    ├── web/api.js      → HTTP → main.go serve (/api/...); connectAgent → getAgentToken (/api/agent-token) → WebSocket → main.go agent (/agent?token=…)
     ├── web/rhyme.js
     └── web/canvas.js   Navigation, Verbindungsstatus-Manager (Kanten, Slots pro Fensterseite, Linienstile, localStorage)
 ```
@@ -92,7 +92,7 @@ Zur Laufzeit von `main.go`:
 | `go run .` | `loadLists` + `readClasses`; fehlt eins → `loadDictionary` (mit `markClass`) → `scanText` für `docs/lyrics/` → `SortWords` → Listen schreiben |
 | `go run . <ordner>…` | wie oben, aber mit den angegebenen Ordnern statt `docs/lyrics/` |
 | `go run . serve` | API und `web/` auf `localhost:8000` |
-| `go run . agent` | Agent-Bridge auf `127.0.0.1:8001`, Route `GET /agent?token=…` (WebSocket); `loadToken` → gibt Link mit `#token=` aus |
+| `go run . agent` | Agent-Bridge auf `127.0.0.1:8001`, Route `GET /agent?token=…` (WebSocket); `loadToken` legt das Agent-Token an |
 
 Entwicklungsbetrieb (3 Terminals):
 
@@ -146,7 +146,7 @@ Entwicklungsbetrieb (3 Terminals):
 | Agent-Bridge | Prozess `main.go agent`: nimmt Chat-Befehle per WebSocket an, startet ein CLI, streamt dessen Ausgabe zurück |
 | Backend-Alias | Name eines CLI in der Bridge: `claude`, `opencode`, `agy` |
 | Auto-Routing | Backend-Wahl `auto`: Architektur-Stichwörter oder > 300 Zeichen → `claude`, sonst `opencode` |
-| Agent-Token | Geheimnis für `/agent`: `WERKSTATT_TOKEN` oder `<UserConfigDir>/werkstatt/agent.token` (0600, 64 Hex-Zeichen); Browser übernimmt es einmal aus `#token=` in `localStorage` (`werkstatt-agent-token`) |
+| Agent-Token | Geheimnis für `/agent`: `WERKSTATT_TOKEN` oder `<UserConfigDir>/werkstatt/agent.token` (0600, 64 Hex-Zeichen); `loadToken` legt es an, `ReadToken` liest es; die Seite holt es über `GET /api/agent-token` |
 | Zielstruktur | Geplante Aufteilung in Module Canvas, Reimarchiv, Modellverwaltung, Monitoring (§1) |
 | Snapshot | Größe + Änderungszeit aller Repo-Dateien vor einem Lauf; Differenz = gemeldete Änderungen |
 | Chat-Panel | Zustand `open`, `collapsed`, `max`, `w`, `h` in `localStorage` (`einsilber-chat-ui`); Griff oben links, da unten rechts verankert |
@@ -172,6 +172,7 @@ Entwicklungsbetrieb (3 Terminals):
 | 2026-11-28 | Live-Reload (Air, Browser-Sync); Agent-Bridge `devagent` mit `x/net/websocket`; Chat in `web/`; §6 Komponentenstatus |
 | 2026-11-28 | Chat-Panel: einklappen, maximieren, Größe per Griff (Pointer Events, touchfähig); `Cache-Control: no-cache` für `web/` |
 | 2026-11-28 | Kopfnavigation: Vokal-Sprung ohne a/e/i/o in `web/app.js` |
+| 2026-11-28 | Route `GET /api/agent-token` (`handleAgentToken`, `devagent.ReadToken`); Token-Link `#token=` und `localStorage` entfallen |
 | 2026-11-28 | Chat: Status `kein Token` statt stiller Trennung; Token aus `#token=` auch im offenen Tab (`hashchange`) |
 | 2026-11-28 | `session_guide.md`: Eingabenbudget (5 normal, max. 7; Planung ≤ 2; 1 Eingabe = 1 Phase = 1 Commit) |
 | 2026-11-28 | Skill `session_guide.md` (Ladeschritt 1b): Sitzung in Plan + Leitfaden, Phasen, Aufgabengrößen, Kurzschritte; §3-Ausnahme für Plan und Rückmeldung |
@@ -190,7 +191,7 @@ Entwicklungsbetrieb (3 Terminals):
 | REST-API | `main.go` (`serve`) | fertig | curl |
 | Kanten-Logik, Anker, Slots, Linienstile | `web/canvas.js`, `web/index.html`, `web/style.css` | fertig, Slots ohne Browsercheck | `node --check`; Headless-Browser für Alt-Kanten: verbinden, lösen, umhängen, Reload |
 | Wortart-Filter, Statusanzeigen | `web/app.js` | fertig | Headless-Browser |
-| Agent-Chat | `web/app.js`, `web/api.js` | fertig | Headless-Browser: ohne Token, `#token=` im offenen Tab, Reload, falsches Token |
+| Agent-Chat | `web/app.js`, `web/api.js` | fertig | Headless-Browser (Pixel 7): ohne Link, Reload mit leerem Speicher, fremde Seite liest Token nicht |
 | Chat-Panel (einklappen, maximieren, Größe) | `web/app.js`, `web/style.css` | fertig | Desktop + Touch, Zustand nach Reload |
 | Agent-Bridge | `devagent/devagent.go` | fertig | claude, opencode, agy; Origin-Sperre 403; Token: ohne/falsch 403, richtig 101 (curl); `/lies` + `docs/`-Sperre |
 | Live-Reload | `.air.toml`, Browser-Sync | fertig | Air-Neustart bei `*.go`, CSS-Injektion |
