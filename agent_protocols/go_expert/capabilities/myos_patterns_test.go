@@ -1,6 +1,8 @@
 package capabilities
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -93,5 +95,21 @@ func TestRectClampKeepsSizeWhenPossible(t *testing.T) {
 	want := Rect{Left: 80, Top: 0, Right: 100, Bottom: 20}
 	if !ok || got != want {
 		t.Fatalf("clamp=%v ok=%v want=%v", got, ok, want)
+	}
+}
+
+func TestJSONLoggerWritesStructuredLine(t *testing.T) {
+	var buf bytes.Buffer
+	logger := NewJSONLogger(&buf)
+	if err := logger.LogErr("info", "build", "started", "pipeline started", map[string]any{"commit": "abc"}); err != nil {
+		t.Fatal(err)
+	}
+	line := bytes.TrimSpace(buf.Bytes())
+	var got LogRecord
+	if err := json.Unmarshal(line, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Level != "info" || got.Component != "build" || got.Event != "started" || got.Fields["commit"] != "abc" {
+		t.Fatalf("unexpected record: %+v", got)
 	}
 }
