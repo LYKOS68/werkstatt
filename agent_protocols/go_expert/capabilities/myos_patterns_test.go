@@ -73,3 +73,25 @@ func TestRectHalfOpenGeometry(t *testing.T) {
 		t.Fatalf("clamp=%v ok=%v", clamped, ok)
 	}
 }
+
+func TestSnapshotCellPublishesPointer(t *testing.T) {
+	var cell SnapshotCell[int]
+	if cell.Load() != nil {
+		t.Fatal("expected empty cell")
+	}
+	value := 42
+	cell.Store(&value)
+	if got := cell.Load(); got == nil || *got != 42 {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestRectClampKeepsSizeWhenPossible(t *testing.T) {
+	bounds := Rect{Left: 0, Top: 0, Right: 100, Bottom: 80}
+	input := Rect{Left: 90, Top: -10, Right: 110, Bottom: 10}
+	got, ok := input.Clamp(bounds)
+	want := Rect{Left: 80, Top: 0, Right: 100, Bottom: 20}
+	if !ok || got != want {
+		t.Fatalf("clamp=%v ok=%v want=%v", got, ok, want)
+	}
+}
