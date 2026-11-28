@@ -53,6 +53,7 @@ agent_protocols/
 └── go_expert/
     ├── prime_directive.md                 Betriebssystem des Go-Experten
     ├── skills/routing_handlers.md         Routen, Handler, Statuscodes
+    ├── skills/session_guide.md            Sitzungsplan, Phasen, Aufgabengrößen, Kurzschritte
     ├── capabilities/json_serialization.md Payload-Formen, Regeln fürs Marshalling
     ├── capabilities/sorting_algorithm.go  deterministische Sortierung (wird von main.go importiert)
     ├── references/architecture_standards.md  Trennung HTTP ↔ Daten ↔ Generator
@@ -76,6 +77,7 @@ Ordner/Package entsteht erst mit echtem Code (Prime Directive §9.2), nie leer a
 |---|---|---|---|
 | go_expert | 0 | `go_expert/prime_directive.md` | ja |
 | go_expert | 1 | `go_expert/skills/routing_handlers.md` | ja |
+| go_expert | 1b | `go_expert/skills/session_guide.md` | ja |
 | go_expert | 2 | `go_expert/capabilities/json_serialization.md` | ja |
 | go_expert | 3 | `go_expert/capabilities/sorting_algorithm.go` | ja |
 | go_expert | 4 | `go_expert/references/architecture_standards.md` | ja |
@@ -152,6 +154,10 @@ Entwicklungsbetrieb (3 Terminals):
 | Gemeinsame-Wörter-Linie | Automatische Linie zwischen Fenstern mit gemeinsamen Wörtern, keine Kante |
 | Fragmentierung | Logik verteilt auf unnötig viele Dateien oder doppelte Symbole |
 | Lesesperre (`DOCS_READ_BLOCK`) | Verbot für Agenten, Inhalte unter `docs/` zu lesen (§3) |
+| Sitzung | Arbeitseinheit von ca. 2 h nach `session_guide.md`: Plan (Teil A, Nutzer), Leitfaden (Teil B, Agent), Rückmeldung |
+| Phase | Abschnitt einer Sitzung (0 Start, 1 Altlast, 2 Kern, 3 Anbindung, 4 Abschluss) mit Zeit- und Größenlimit |
+| Aufgabengröße | `S` (≤ 10 min), `M` (≤ 30 min), `L` (verboten, wird zerlegt) |
+| Kurzschritt | Eine Zeile: Aktion → Prüfkriterium → Reaktion bei Fehlschlag |
 | Zustandsprüfung | Pflichtprüfung vor jeder Code-Generierung (`prime_directive.md` §9) |
 
 ## 5. Änderungsprotokoll
@@ -165,6 +171,7 @@ Entwicklungsbetrieb (3 Terminals):
 | 2026-11-28 | Live-Reload (Air, Browser-Sync); Agent-Bridge `devagent` mit `x/net/websocket`; Chat in `web/`; §6 Komponentenstatus |
 | 2026-11-28 | Chat-Panel: einklappen, maximieren, Größe per Griff (Pointer Events, touchfähig); `Cache-Control: no-cache` für `web/` |
 | 2026-11-28 | Kopfnavigation: Vokal-Sprung ohne a/e/i/o in `web/app.js` |
+| 2026-11-28 | Skill `session_guide.md` (Ladeschritt 1b): Sitzung in Plan + Leitfaden, Phasen, Aufgabengrößen, Kurzschritte; §3-Ausnahme für Plan und Rückmeldung |
 | 2026-11-28 | Windows-Pfade in `AGENTS.md`, `LOCK_CONTRACT.md`, `readme`, `kanal.md` durch relative Pfade ersetzt (PC + Handy) |
 | 2026-11-28 | `AGENTS.md` Kernregel 4: Vorrang der Prime Directive bei Code-Arbeit |
 | 2026-11-28 | GitHub-`main` (Kanal-Dateien: `AGENTS.md`, `GEMINI.md`, `LOCK_CONTRACT.md`, `kanal.md`, `readme`, `pck/`) eingemischt, ohne gemeinsame Historie; nichts gelöscht |

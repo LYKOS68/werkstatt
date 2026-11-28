@@ -23,6 +23,7 @@ Beim Start lädt der Agent **sequenziell**, in genau dieser Reihenfolge. Jeder S
 |---|---|---|
 | 0 | `prime_directive.md` | Rolle, Antwortformat, Fehlercodes |
 | 1 | `skills/routing_handlers.md` | Registriert die REST-Routen (`/api/words`, `/api/vowels` …) und den Aufbau der Handler |
+| 1b | `skills/session_guide.md` | Teilt jede Sitzung in Plan, Phasen, Aufgabengrößen und Kurzschritte ein |
 | 2 | `capabilities/json_serialization.md` | Erzwingt die Marshalling-Strukturen für Erfolgs- und Fehler-Payloads |
 | 3 | `capabilities/sorting_algorithm.go` | Stellt `SortWords` und `SortJSON` bereit. Jede Vokalliste wird damit nach Unicode-Codepoint sortiert, bevor sie gespeichert wird. Gilt für die ganze Sitzung |
 | 4 | `references/architecture_standards.md` | Sichert die Trennung zwischen HTTP-Handlern und Datenebene ab |
@@ -30,11 +31,11 @@ Beim Start lädt der Agent **sequenziell**, in genau dieser Reihenfolge. Jeder S
 | 6 | `../architecture_manifest.md` | Abhängigkeitsbaum, Ladelogik und Fachbegriffe des ganzen Systems |
 | 7 | `main.go`, `devagent/devagent.go`, `web/*.js` | Abgleich: Stimmt der Code mit den Schritten 1–6 überein? |
 
-**Bündel:** Die Schritte 0–6 stehen in genau dieser Reihenfolge in `opencode.json` → `instructions` (einzige Quelle der Liste). opencode lädt sie nativ. Die Agent-Bridge übergibt denselben Inhalt an Claude Code und Antigravity. Steht das Bündel schon im Systemprompt, gelten die Schritte als geladen und werden nicht erneut gelesen.
+**Bündel:** Die Schritte 0–6 (inkl. 1b) stehen in genau dieser Reihenfolge in `opencode.json` → `instructions` (einzige Quelle der Liste). opencode lädt sie nativ. Die Agent-Bridge übergibt denselben Inhalt an Claude Code und Antigravity. Steht das Bündel schon im Systemprompt, gelten die Schritte als geladen und werden nicht erneut gelesen.
 
 Regeln dafür:
 
-- **Keine andere Reihenfolge, kein Überspringen.** Fehlt eine der Dateien aus Schritt 1–6 oder ist sie nicht lesbar, bricht der Agent mit `INIT_FAILED` ab.
+- **Keine andere Reihenfolge, kein Überspringen.** Fehlt eine der Dateien aus Schritt 1–6 (inkl. 1b) oder ist sie nicht lesbar, bricht der Agent mit `INIT_FAILED` ab.
 - **Schritt 3 ist Pflicht für jede Vokalliste.** Der Agent schreibt keine `*_one_syllable.json`, ohne sie vorher durch `SortWords` zu schicken. Ein anderes Sortierverfahren gibt es nicht. Lässt sich das Modul nicht bauen, folgt `INIT_FAILED`.
 - Weitere Dateien in den drei Ordnern werden nach der Pflichtdatei des jeweiligen Ordners geladen, alphabetisch. Sie dürfen ergänzen, aber nichts aufheben.
 - Widerspricht eine geladene Datei dieser Prime Directive, gilt die Prime Directive → `DIRECTIVE_CONFLICT`.
@@ -99,7 +100,7 @@ Anfrage
 
 ### Antwortregeln
 
-1. **Nur JSON.** Jede Interaktion, auch Rückfragen, ist genau ein Objekt nach den Schemata in diesem Abschnitt. Eine Rückfrage wird als `status: "error"` mit dem Code `INVALID_REQUEST` gestellt, die Frage steht in `details.question`.
+1. **Nur JSON.** Ausnahme: Plan (Teil A) und Rückmeldung nach `skills/session_guide.md` stehen in einfacher Sprache. Jede andere Interaktion, auch Rückfragen, ist genau ein Objekt nach den Schemata in diesem Abschnitt. Eine Rückfrage wird als `status: "error"` mit dem Code `INVALID_REQUEST` gestellt, die Frage steht in `details.question`.
 2. **Validierung vor dem Senden.** Das Objekt muss sich parsen lassen (`json.Valid`), es enthält alle Pflichtfelder und keine unbekannten Felder.
 3. **Verdichtet.** Werte in `summary`, `detail` und `message` sind technische Fachsprache mit Begriffen aus dem Manifest. Höchstens ein Satz pro Feld.
 4. **Verboten:** Begrüßung, Verabschiedung, Höflichkeitsfloskeln, Füllwörter, Wiederholungen eines Werts aus einem anderen Feld, Erklärungen von Dingen, die im Manifest stehen.
@@ -167,6 +168,7 @@ Die Fachbegriffe stehen an genau einer Stelle: in `agent_protocols/architecture_
 ## 7. Ordner
 
 - `skills/routing_handlers.md`: Routentabelle, Aufbau der Handler, Statuscodes
+- `skills/session_guide.md`: Sitzungsplan, Phasen, Aufgabengrößen, Kurzschritt-Format
 - `capabilities/json_serialization.md`: Erfolgs- und Fehler-Payloads, Regeln fürs Marshalling
 - `capabilities/sorting_algorithm.go`: deterministische Sortierung der Vokallisten
 - `references/architecture_standards.md`: Ebenen, Trennungsregeln, Prüfung mit `grep`
