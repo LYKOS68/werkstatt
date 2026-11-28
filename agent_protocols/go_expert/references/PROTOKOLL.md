@@ -38,7 +38,7 @@ Festgelegte Endpunkte:
 | `GET` | `/api/vowels/{id}/words` | `[]string` – einsilbige Wörter des Vokals |
 
 `{id}` ist der Dateischlüssel aus `files`: `a e i o u ae oe ue`.
-Unbekannte Pfade unter `/api/` liefern `404 {"error": "unknown endpoint"}`, andere Methoden als `GET` liefern `405 {"error": "only GET is supported"}` (Handler `handleAPIFallback`).
+Unbekannte Pfade unter `/api/` liefern `404 {"error": "unknown endpoint"}`, nicht registrierte Methoden liefern `405 {"error": "method not allowed"}` (Handler `handleAPIFallback`).
 Antworten nur über `writeJSON(w, status, v)` und `writeError(w, status, msg)`.
 
 ## 4. Frontend: Ebenen und strikte Trennung

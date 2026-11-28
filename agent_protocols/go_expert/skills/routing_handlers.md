@@ -13,18 +13,23 @@ Diese Tabelle ist verbindlich. Eine Route, die hier nicht steht, gibt es nicht.
 | GET | `/api/vowels/{id}` | `handleVowel(false)` | 200 | ein Vokal (`vowelInfo`) |
 | GET | `/api/vowels/{id}/words` | `handleVowel(true)` | 200 | Wörter eines Vokals (`[]string`) |
 | GET | `/api/agent-token` | `handleAgentToken` | 200 | Agent-Token (`agentToken`), `Cache-Control: no-store`; fehlt → 404 |
+| GET | `/api/inventory`, `/api/lyrics`, `/api/tasks` | `handleList(<table>)` | 200 | alle Datensätze (`[]InventoryItem`, `[]LyricProject`, `[]KanbanTask`) |
+| GET | `/api/<table>/{id}` | `handleGet(<table>)` | 200 | ein Datensatz; `{id}` keine Zahl > 0 → 400, unbekannt → 404 |
+| POST | `/api/<table>` | `handleCreate(<table>, base)` | 201 | neuer Datensatz mit vergebener ID, Header `Location`; ungültig → 400 |
+| PUT | `/api/<table>/{id}` | `handleUpdate(<table>)` | 200 | ersetzter Datensatz, ID aus dem Pfad; 400 / 404 |
+| DELETE | `/api/<table>/{id}` | `handleDelete(<table>)` | 204 | kein Body; unbekannt → 404 |
 | alle | `/api/` (Rest) | `handleAPIFallback` | – | 404 oder 405 als JSON-Fehler |
 | alle | `/` | `http.FileServer("web")` | 200 | Dateien aus `web/` |
 | GET | `/agent?token=…` (Port 8001, `main.go agent`) | `websocket.Server{Handshake: handshake(token), Handler: session}` | 101 | WebSocket, Protokoll in `json_serialization.md`; fremder Origin oder falsches Agent-Token → 403 |
 
-`{id}` ist eine Vokal-ID aus `aeiouäöü` in Dateinamen-Form: `a`, `e`, `i`, `o`, `u`, `ae`, `oe`, `ue`.
+`<table>` ist `inventory`, `lyrics` oder `tasks` (Tabellen in `store.go`, Handler in `api.go`). Bei `/api/vowels/{id}` ist `{id}` eine Vokal-ID aus `aeiouäöü` in Dateinamen-Form: `a`, `e`, `i`, `o`, `u`, `ae`, `oe`, `ue`.
 
 ## Regeln für Routen
 
-1. **Registrierung nur in `serve()`**, über `http.NewServeMux` mit Methode im Muster: `mux.HandleFunc("GET /api/...", ...)`.
+1. **Registrierung nur in `newMux()`** (von `serve()` aufgerufen), über `http.NewServeMux` mit Methode im Muster: `mux.HandleFunc("GET /api/...", ...)`.
 2. **Nur Substantive im Pfad**, keine Verben. Also `/api/vowels/{id}/words`, nicht `/api/getWords`.
 3. **Plural für Sammlungen** (`vowels`), die ID als Pfadteil, nicht als Query-Parameter.
-4. **Nur GET.** Die API ist nur zum Lesen da. POST, PUT oder DELETE kommen nur mit Zustimmung dazu.
+4. **Schreiben nur für den Bestand.** POST, PUT und DELETE gibt es nur unter `/api/inventory`, `/api/lyrics`, `/api/tasks` (Zustimmung 2026-11-28). Weitere schreibende Routen nur mit Zustimmung.
 5. **Der Fallback `/api/` bleibt als letzte Route bestehen.** Er sorgt dafür, dass auch unbekannte Pfade JSON zurückgeben und kein Text-404.
 6. **`/` ohne Methode registrieren.** `GET /` würde mit dem Fallback `/api/` kollidieren (Panic beim Start).
 7. **Eine neue Route** braucht drei Dinge zugleich: einen Eintrag in dieser Tabelle, eine Funktion in `web/api.js` und einen Test mit `curl`.
@@ -59,8 +64,10 @@ func handleExample(w http.ResponseWriter, r *http.Request) {
 | Code | Wann |
 |---|---|
 | 200 | Erfolg |
-| 400 | Eingabe hat ein falsches Format (z. B. ein Query-Parameter, der keine Zahl ist) |
-| 404 | Unbekannte Vokal-ID oder unbekannter Pfad |
+| 201 | Datensatz angelegt (POST), Body = Datensatz |
+| 204 | Datensatz gelöscht (DELETE), kein Body |
+| 400 | Eingabe hat ein falsches Format: `{id}` keine Zahl, Body kein gültiges JSON, unbekanntes Feld, Body > 1 MiB, Prüfung in `store.go` schlägt fehl |
+| 404 | Unbekannte Vokal-ID, unbekannte Datensatz-ID oder unbekannter Pfad |
 | 405 | Falsche Methode |
 | 500 | Liste nicht lesbar, JSON kaputt, Marshalling fehlgeschlagen |
 

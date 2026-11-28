@@ -17,6 +17,8 @@ Fremdabhängigkeiten (freigegeben, Prime Directive Regel 2):
 ```
 main.go                                   package main
 ├── Standardbibliothek: bufio, bytes, encoding/json, io/fs, net/http, os, path/filepath, strings, unicode
+├── api.go                                  package main, HTTP-Ebene Bestand: handleList/Get/Create/Update/Delete[T], readBody, writeStoreError; Routen in newMux (main.go)
+│   └── api_test.go                       go test: echter Router über httptest, alle Bestand-Routen, Statuscodes, Header
 ├── store.go                                package main, Datenebene Bestand: InventoryItem, LyricProject, KanbanTask, table[T] (CRUD, filter, RWMutex, atomares Schreiben), KANON-Adresse aus LYKOS68/ZTI2
 │   ├── Standardbibliothek: encoding/json, errors, fmt, io/fs, os, path/filepath, slices, sync
 │   └── store_test.go                     go test: Address, CRUD, abgelehnte Schreibvorgänge, kaputte/handeditierte Datei, Temp-Dateien, Parallelität
@@ -33,7 +35,7 @@ opencode.json           Instruction-Bündel: Reihenfolge der Ladeschritte (Quell
 
 web/index.html          Werkzeugleiste (Wortart-Filter, Linienstil, Kantenstatus), Fenster-Vorlage mit 4 Ankern (Slot 0)
 └── web/app.js          Vokal-Sprung ohne a/e/i/o, Filter nach Wortart, Kantenstatus, Agent-Chat (Log in sessionStorage)
-    ├── web/api.js      → HTTP → main.go serve (/api/...); connectAgent → getAgentToken (/api/agent-token) → WebSocket → main.go agent (/agent?token=…)
+    ├── web/api.js      → HTTP → main.go serve (/api/...); inventory/lyrics/tasks (list, get, create, update, remove); connectAgent → getAgentToken (/api/agent-token) → WebSocket → main.go agent (/agent?token=…)
     ├── web/rhyme.js
     └── web/canvas.js   Navigation, Verbindungsstatus-Manager (Kanten, Slots pro Fensterseite, Linienstile, localStorage)
 ```
@@ -96,7 +98,7 @@ Zur Laufzeit von `main.go`:
 |---|---|
 | `go run .` | `loadLists` + `readClasses`; fehlt eins → `loadDictionary` (mit `markClass`) → `scanText` für `docs/lyrics/` → `SortWords` → Listen schreiben |
 | `go run . <ordner>…` | wie oben, aber mit den angegebenen Ordnern statt `docs/lyrics/` |
-| `go run . serve` | API und `web/` auf `localhost:8000` |
+| `go run . serve` | API und `web/` auf `localhost:8000`; `go run main.go serve` baut seit `api.go`/`store.go` nicht mehr |
 | `go run . agent` | Agent-Bridge auf `127.0.0.1:8001`, Route `GET /agent?token=…` (WebSocket); `loadToken` legt das Agent-Token an |
 
 Entwicklungsbetrieb (3 Terminals):
@@ -104,7 +106,7 @@ Entwicklungsbetrieb (3 Terminals):
 | Befehl | Port | Wirkung |
 |---|---|---|
 | `~/go/bin/air` | 8000 | Rebuild + Neustart von `serve` bei `*.go`-Änderungen (`.air.toml`) |
-| `go run main.go agent` | 8001 | Agent-Bridge; läuft außerhalb von Air, Neustart nur manuell nach Änderung an `devagent/` |
+| `go run . agent` | 8001 | Agent-Bridge; läuft außerhalb von Air, Neustart nur manuell nach Änderung an `devagent/` |
 | `npx -y browser-sync@3 start --proxy localhost:8000 --files "web/**/*" --port 3000 --no-open --no-notify --no-ui` | 3000 | Reload bei JS/HTML, CSS-Injektion ohne Reload |
 
 ## 3. Datenablage und Lesesperre
@@ -193,6 +195,7 @@ Entwicklungsbetrieb (3 Terminals):
 | 2026-11-28 | GitHub-`main` (Kanal-Dateien: `AGENTS.md`, `GEMINI.md`, `LOCK_CONTRACT.md`, `kanal.md`, `readme`, `pck/`) eingemischt, ohne gemeinsame Historie; nichts gelöscht |
 | 2026-11-28 | Branch `frontend` auf GitHub; `.gitignore` (Binary `werkstatt`); Agent-Token für `/agent` (`handshake`, `loadToken`, `web/api.js`); Zielstruktur der Module (§1) |
 | 2026-11-28 | `store.go`: Datenebene Bestand (InventoryItem, LyricProject, KanbanTask), generische `table[T]` mit list/get/create/update/remove, Mutex, atomares Schreiben nach `data/`; noch keine Routen |
+| 2026-11-28 | Bestand-API: 15 Routen (`/api/inventory`, `/api/lyrics`, `/api/tasks`; GET, POST 201, PUT, DELETE 204) in `api.go`, Router in `newMux()`, `api_test.go`, `web/api.js` `crud`; Fallback „method not allowed“; Startbefehl `go run .` |
 | 2026-11-28 | `store.go`: `table.dir` (Tests im Temp-Ordner), `next_id` wird beim Laden gegen die höchste ID repariert, Edge Cases im Code dokumentiert; `store_test.go` mit 11 Tests |
 | 2026-11-28 | `store.go`: KANON-Positionsmodell aus LYKOS68/ZTI2 englisch übernommen (`Object`, `Operator`, `Zoom`, `Address`, `Addr`), Feld `address` an InventoryItem und LyricProject, `filter`, `sync.RWMutex` |
 | 2026-11-28 | `PROTOKOLL.md` aus dem Root nach `go_expert/references/` verschoben, Ladeschritt 5b; `manager.csv` im Root angelegt |
@@ -204,7 +207,8 @@ Entwicklungsbetrieb (3 Terminals):
 |---|---|---|---|
 | Generator + Sortierung | `main.go`, `sorting_algorithm.go` | fertig | 2 Läufe identisch |
 | Wortarten | `main.go` (`markClass`, `classify`) | fertig, heuristisch | Verteilung per API |
-| REST-API | `main.go` (`serve`) | fertig | curl |
+| REST-API | `main.go` (`newMux`, `serve`) | fertig | curl |
+| Bestand-API | `api.go`, `web/api.js` | fertig, ohne UI | `go test` (TestAPI, 25 Anfragen über httptest); curl gegen `go run . serve`: 24/24 Statuscodes, `Location`, alte Routen unverändert |
 | Kanten-Logik, Anker, Slots, Linienstile | `web/canvas.js`, `web/index.html`, `web/style.css` | fertig, Slots ohne Browsercheck | `node --check`; Headless-Browser für Alt-Kanten: verbinden, lösen, umhängen, Reload |
 | Wortart-Filter, Statusanzeigen | `web/app.js` | fertig | Headless-Browser |
 | Agent-Chat | `web/app.js`, `web/api.js` | fertig | Headless-Browser (Pixel 7): ohne Link, Reload mit leerem Speicher, fremde Seite liest Token nicht |

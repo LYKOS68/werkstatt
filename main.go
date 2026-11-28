@@ -201,13 +201,12 @@ func handleVowel(words bool) http.HandlerFunc {
 // handleAPIFallback answers unknown API routes and wrong methods with JSON instead of plain text.
 func handleAPIFallback(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "only GET is supported")
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 	writeError(w, http.StatusNotFound, "unknown endpoint")
 }
 
-// serve exposes web/ and the REST API on localhost:8000.
 func handleAgentToken(w http.ResponseWriter, r *http.Request) {
 	t, err := devagent.ReadToken()
 	if err != nil {
@@ -219,7 +218,8 @@ func handleAgentToken(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, agentToken{Token: t})
 }
 
-func serve() {
+// newMux builds all routes; split from serve so tests run the real router without port 8000.
+func newMux() *http.ServeMux {
 	mux := http.NewServeMux()
 	// "/" without method: "GET /" would conflict with the method-less "/api/" fallback.
 	// no-cache makes browsers revalidate web/ on every load, so an edited app.js is never served stale.
@@ -233,9 +233,27 @@ func serve() {
 	mux.HandleFunc("GET /api/vowels/{id}", handleVowel(false))
 	mux.HandleFunc("GET /api/vowels/{id}/words", handleVowel(true))
 	mux.HandleFunc("GET /api/agent-token", handleAgentToken)
+	mux.HandleFunc("GET /api/inventory", handleList(inventory))
+	mux.HandleFunc("GET /api/inventory/{id}", handleGet(inventory))
+	mux.HandleFunc("POST /api/inventory", handleCreate(inventory, "/api/inventory"))
+	mux.HandleFunc("PUT /api/inventory/{id}", handleUpdate(inventory))
+	mux.HandleFunc("DELETE /api/inventory/{id}", handleDelete(inventory))
+	mux.HandleFunc("GET /api/lyrics", handleList(lyrics))
+	mux.HandleFunc("GET /api/lyrics/{id}", handleGet(lyrics))
+	mux.HandleFunc("POST /api/lyrics", handleCreate(lyrics, "/api/lyrics"))
+	mux.HandleFunc("PUT /api/lyrics/{id}", handleUpdate(lyrics))
+	mux.HandleFunc("DELETE /api/lyrics/{id}", handleDelete(lyrics))
+	mux.HandleFunc("GET /api/tasks", handleList(tasks))
+	mux.HandleFunc("GET /api/tasks/{id}", handleGet(tasks))
+	mux.HandleFunc("POST /api/tasks", handleCreate(tasks, "/api/tasks"))
+	mux.HandleFunc("PUT /api/tasks/{id}", handleUpdate(tasks))
+	mux.HandleFunc("DELETE /api/tasks/{id}", handleDelete(tasks))
 	mux.HandleFunc("/api/", handleAPIFallback)
-	panic(http.ListenAndServe("localhost:8000", mux))
+	return mux
 }
+
+// serve exposes web/ and the REST API on localhost:8000.
+func serve() { panic(http.ListenAndServe("localhost:8000", newMux())) }
 
 func isVowel(r rune) bool { return strings.ContainsRune("aeiouyäöü", r) }
 

@@ -1,5 +1,5 @@
 # Air: rebuilds and restarts the web server (port 8000) on Go changes.
-# The agent bridge (go run main.go agent, port 8001) runs outside of Air, so its CLI runs survive restarts.
+# The agent bridge (go run . agent, port 8001) runs outside of Air, so its CLI runs survive restarts.
 root = "."
 tmp_dir = "/tmp/werkstatt-air"
 

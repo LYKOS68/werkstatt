@@ -218,7 +218,7 @@ const agent = connectAgent({
     const label = { open: 'bereit', closed: 'getrennt · Bridge aus', notoken: 'Bridge aus' }[s]
     setChatState(s === 'open' ? 'open' : 'closed', label)
     // Reconnects repeat the state every 2 s; the hint is only logged when it changes.
-    if (s !== lastAgentState && s !== 'open') addEntry('stderr', 'Agent nicht erreichbar: go run main.go agent starten')
+    if (s !== lastAgentState && s !== 'open') addEntry('stderr', 'Agent nicht erreichbar: go run . agent starten')
     lastAgentState = s
     cancelBtn.hidden = true
   },
@@ -230,7 +230,7 @@ const sendChat = () => {
   if (!text) return
   const read = text.match(/^\/(?:lies|read)\s+(\S+)$/)
   const msg = read ? { type: 'read', path: read[1] } : { type: 'prompt', backend: backendSel.value, text }
-  if (!agent.send(msg)) return addEntry('stderr', 'Agent nicht erreichbar: go run main.go agent')
+  if (!agent.send(msg)) return addEntry('stderr', 'Agent nicht erreichbar: go run . agent')
   addEntry('user', text)
   chatInput.value = ''
 }

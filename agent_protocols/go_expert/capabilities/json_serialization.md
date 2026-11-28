@@ -61,6 +61,21 @@ type agentToken struct {
 
 Kein CORS-Header: nur die Seite von `localhost:8000` kann die Antwort lesen.
 
+### Bestand (`store.go`)
+
+Felder wie in den Structs; `address` ist eine Zahl 0–63 (`Addr`), `status` ist `backlog` | `in_progress` | `done`.
+
+```json
+{ "id": 1, "word": "Licht", "syllable_count": 1, "category": "noun", "address": 42 }
+{ "id": 1, "title": "Fluch", "content": "…", "inventory_item_ids": [1], "address": 0 }
+{ "id": 1, "title": "Hook", "status": "backlog", "lyric_project_id": 1 }
+```
+
+- Request-Body (POST, PUT) = derselbe Datensatz; `id` im Body wird ignoriert, unbekannte Felder → 400.
+- `inventory_item_ids` ist nie `null`.
+- Datei in `data/`: `{ "next_id": 2, "records": [ … ] }`.
+- 204 hat keinen Body und ist die einzige Erfolgsantwort ohne JSON.
+
 ### Wortarten-Datei `docs/word_classes.json`
 
 Objekt Wort → Klasse (`noun` | `verb` | `adj` | `other`), Schlüssel sortiert (Go `map`-Marshalling).
