@@ -166,6 +166,7 @@ Entwicklungsbetrieb (3 Terminals):
 | Lösen | Tipp auf einen Anker, an dem ein Gruppenfenster anliegt, zeigt den Knopf `−` (`.unlink`), Tipp darauf trennt dieses Fenster; alternativ Alt oder Doppeltipp auf die Kopfzeile zieht ein Fenster allein; beim Loslassen hält es mindestens 24 Bildschirm-px Abstand zur Bounding Box der Restgruppe; die Restgruppe zerfällt in ihre zusammenhängenden Teile |
 | Layout | `{ pos: { <id>: [x, y] }, groups: [[<id>, …]] }`; Quelle `GET /api/layout` beim Start (`canvas.setLayout` vor `add`), nach jedem Loslassen ganzer Stand per `PUT /api/layout` (`createLayoutSync` in `app.js`: ein PUT zur Zeit, neuester Stand gewinnt); `pointercancel` stellt den Startzustand her |
 | Fensterleiste | `#wins` unten links, nur im Tab Canvas: ein Umschalter je Fenster (`aria-pressed` = offen); Schließen = `canvas.setClosed(el, true)` (verlässt die Gruppe, kein Einrastziel, keine Kanten gezeichnet), Öffnen zeigt und fokussiert; nicht gespeichert |
+| Song-Fenster | Ein Fenster je LyricProject aus `GET /api/lyrics` (`createSongWindow` in `app.js`), ID `song-<id>`, Text per `textContent`; liegt im Song-Bereich unter den Vokal-Fenstern (Beschriftung `.zone`), in der Fensterleiste nach dem Trenner |
 | Agent-Bridge | Prozess `main.go agent`: nimmt Chat-Befehle per WebSocket an, startet ein CLI, streamt dessen Ausgabe zurück |
 | Backend-Alias | Name eines CLI in der Bridge: `claude`, `opencode`, `agy` |
 | Auto-Routing | Backend-Wahl `auto`: Architektur-Stichwörter oder > 300 Zeichen → `claude`, sonst `opencode` |

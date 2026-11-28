@@ -80,7 +80,7 @@ Die Darstellung besteht aus zwei übereinanderliegenden Ebenen. Diese Trennung i
 | `web/api.js` | `getAll()`, `getVowels()`, `getVowel(id)`, `getWords(id)`; wirft `Error` mit dem `error`-Feld der API | nein |
 | `web/rhyme.js` | `rhymeKey(word)`, `families(words)`, `match(groups, query)` | nein |
 | `web/canvas.js` | `createCanvas(viewport, world, map, lines)` → `{ add(el, x, y), setLayout, onLayout, onEdges, fit(), focus(el), zoomBy(f) }`, intern `applyView`, `drawGrid`, `drawEdges`, `toWorld`, `animateTo` | nur `#map`, `#world`, `#lines`, `#viewport` |
-| `web/app.js` | keine (Einstieg) | ja, über `createWindow(data)`, `renderWindows(wins)` |
+| `web/app.js` | keine (Einstieg) | ja, über `createWindow(data)`, `createSongWindow(rec)`, `renderWindows(wins)` |
 
 Verbindungslinien: nur Kanten (Anker ziehen); automatische Linien zwischen Fenstern gibt es nicht. `drawEdges` zeichnet auf `#lines` über den Fenstern.
 

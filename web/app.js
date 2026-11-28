@@ -7,6 +7,8 @@ const $ = s => document.querySelector(s)
 const world = $('#world'), statusLine = $('#status'), input = $('#q')
 const canvas = createCanvas($('#viewport'), world, $('#map'), $('#lines'))
 const COLS = 4, GAP_X = 340, GAP_Y = 500
+// SONG_GAP separates the song zone from the vowel windows, so both areas stay apart on the canvas.
+const SONG_GAP = 160
 // CLASSES mirrors the API field classes; "all" shows the whole list.
 const CLASSES = [['all', 'Alle'], ['noun', 'Nomen'], ['verb', 'Verben'], ['adj', 'Adjektive'], ['other', 'Sonstige']]
 const EDGE_STATE = { connecting: 'Ziel-Anker wählen …', detaching: 'Loslassen löst die Kante' }
@@ -17,6 +19,20 @@ let cls = 'all'
 const html = (groups, pos) => groups.length
   ? groups.map(([k, ws]) => `<section class="fam"><h3>-${k}<small>${ws.length}</small></h3><p>${ws.map(w => `<button class="w" data-pos="${pos.get(w)}">${w}</button>`).join('')}</p></section>`).join('')
   : '<p class="none">Kein Reim in dieser Gruppe.</p>'
+
+// createSongWindow shows one LyricProject as a window; the text goes in via textContent, never as HTML.
+const createSongWindow = rec => {
+  const el = $('#win-tpl').content.firstElementChild.cloneNode(true)
+  el.dataset.id = `song-${rec.id}`
+  el.classList.add('win-song')
+  el.querySelector('.win-vowel').textContent = rec.title
+  el.querySelector('.win-count').textContent = `${rec.content.split('\n').length} Zeilen`
+  const text = document.createElement('pre')
+  text.className = 'song'
+  text.textContent = rec.content
+  el.querySelector('.win-body').append(text)
+  return { label: rec.title, el }
+}
 
 // createWindow clones the template; data: { vowel, id, count, words, classes }.
 // groups holds the rhyme families per class, built once, so switching the class costs no regrouping.
@@ -425,7 +441,8 @@ const createLayoutSync = onError => {
 
 try {
   // A missing layout is no reason to block the words: windows then start on the grid.
-  const [all, layout] = await Promise.all([getAll(), getLayout().catch(() => null)])
+  // Songs are optional like the layout: without them the vowel windows still load.
+  const [all, layout, songRecs] = await Promise.all([getAll(), getLayout().catch(() => null), lyrics.list().catch(() => [])])
   canvas.setLayout(layout)
   canvas.onLayout(createLayoutSync(err => { statusLine.textContent = `Layout nicht gespeichert: ${err.message}` }))
   const wins = all.map(createWindow)
@@ -433,6 +450,16 @@ try {
   wins.forEach(w => frag.append(w.el))
   world.append(frag)
   wins.forEach((w, i) => canvas.add(w.el, (i % COLS) * GAP_X, Math.floor(i / COLS) * GAP_Y))
+  // Song zone: own area below the vowels with a label; positions after the first drag come from the layout.
+  const songs = songRecs.map(createSongWindow), songY = Math.ceil(wins.length / COLS) * GAP_Y + SONG_GAP
+  if (songs.length) {
+    const zone = document.createElement('h2')
+    zone.className = 'zone'
+    zone.textContent = 'Songs'
+    zone.style.top = `${songY - 56}px`
+    world.append(zone, ...songs.map(w => w.el))
+    songs.forEach((w, i) => canvas.add(w.el, (i % COLS) * GAP_X, songY + Math.floor(i / COLS) * GAP_Y))
+  }
   renderWindows(wins)
   canvas.fit()
   statusLine.textContent = 'Ziehen = verschieben · Rad oder zwei Finger = Zoomen · Anker ziehen = Kante · belegter Anker = weiterer Anschluss'
@@ -492,17 +519,21 @@ try {
   })
   // Window bar: one toggle per window; pressed = open. Opening also focuses the window.
   const winBar = $('#wins')
-  winBar.append(...wins.map(w => {
+  const barItems = [...wins.map(w => ({ label: w.data.vowel, el: w.el })), ...songs]
+  const button = w => {
     const b = document.createElement('button')
-    b.textContent = w.data.vowel
-    b.dataset.id = w.data.id
+    b.textContent = w.label
+    b.dataset.id = w.el.dataset.id
     b.setAttribute('aria-pressed', 'true')
     b.title = 'Fenster schließen'
     return b
-  }))
+  }
+  const sep = document.createElement('span')
+  sep.className = 'sep'
+  winBar.append(...wins.map((w, i) => button(barItems[i])), ...(songs.length ? [sep, ...songs.map(button)] : []))
   // onWinBarClick: delegated on #wins.
   winBar.addEventListener('click', e => {
-    const b = e.target.closest('button[data-id]'), win = b && wins.find(w => w.data.id === b.dataset.id)
+    const b = e.target.closest('button[data-id]'), win = b && barItems.find(w => w.el.dataset.id === b.dataset.id)
     if (!win) return
     const open = b.getAttribute('aria-pressed') !== 'true'
     canvas.setClosed(win.el, !open)
