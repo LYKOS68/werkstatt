@@ -124,6 +124,9 @@ type SnapshotStore[T any] struct {
 
 // NewSnapshotStore initializes a store with its first value.
 func NewSnapshotStore[T any](initial *T) *SnapshotStore[T] {
+	if initial == nil {
+		panic("initial snapshot must not be nil")
+	}
 	s := &SnapshotStore[T]{}
 	s.value.Store(initial)
 	return s
@@ -136,9 +139,15 @@ func (s *SnapshotStore[T]) Load() *T {
 
 // Update builds and atomically publishes the next snapshot.
 func (s *SnapshotStore[T]) Update(build func(current *T) *T) {
+	if build == nil {
+		panic("snapshot builder must not be nil")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := build(s.value.Load())
+	if next == nil {
+		panic("snapshot builder returned nil")
+	}
 	s.value.Store(next)
 }
 
