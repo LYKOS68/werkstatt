@@ -230,7 +230,6 @@ func (r Rect) Clamp(bounds Rect) (Rect, bool) {
 	return r, true
 }
 
-
 // BuildInfo is the reproducible metadata attached to one build or pipeline run.
 type BuildInfo struct {
 	Version string
