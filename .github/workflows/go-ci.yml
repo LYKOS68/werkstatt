@@ -39,6 +39,9 @@ jobs:
             echo "go_version=$(go version | awk '{print $3}')"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Lint text
+        run: bash scripts/pipeline.sh --lint
+
       - name: Verify formatting
         shell: bash
         run: |

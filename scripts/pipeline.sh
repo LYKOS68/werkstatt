@@ -6,8 +6,9 @@ cd "$ROOT"
 
 usage() {
   cat <<'USAGE'
-Usage: scripts/pipeline.sh [--quick|--full|--build-only]
-  --quick       gofmt check, vet, tests, build (default)
+Usage: scripts/pipeline.sh [--quick|--full|--build-only|--lint]
+  --quick       text lint, gofmt check, vet, tests, build (default)
+  --lint        text lint only: whitespace, Markdown fences, node --check
   --full        quick checks plus race tests and coverage
   --build-only  go build ./...
 USAGE
@@ -18,6 +19,7 @@ case "${1:-}" in
   "") ;;
   --quick) MODE="quick" ;;
   --full) MODE="full" ;;
+  --lint) MODE="lint" ;;
   --build-only) MODE="build-only" ;;
   -h|--help) usage; exit 0 ;;
   *) usage >&2; exit 2 ;;
@@ -90,9 +92,35 @@ finish() {
 }
 trap finish EXIT
 
-if [[ "$MODE" == "build-only" ]]; then
+# lint_text checks tracked text files; docs/ and grindoff-archiv/ stay excluded (read block, lock contract).
+# Markdown keeps exactly two trailing spaces, since that is a hard line break there.
+lint_text() {
+  local skip=(':(exclude)docs/**' ':(exclude)grindoff-archiv/**' ':(exclude)data/**') bad=0 f n
+  if git grep -nIP '[ \t]+$' -- '*.go' '*.js' '*.css' '*.html' '*.sh' '*.yml' "${skip[@]}"; then
+    echo "trailing whitespace in code files" >&2; bad=1
+  fi
+  if git grep -nIP '(\t$|(^|\S) $|\S {3,}$)' -- '*.md' "${skip[@]}"; then
+    echo "Markdown: trailing whitespace other than a two-space line break" >&2; bad=1
+  fi
+  if git grep -lIP '\r$' -- '*.go' '*.js' '*.css' '*.html' '*.md' '*.sh' '*.yml' "${skip[@]}"; then
+    echo "CRLF line endings" >&2; bad=1
+  fi
+  while IFS= read -r f; do
+    n="$(grep -c '^[[:space:]]*```' "$f" || true)"
+    if (( n % 2 )); then echo "$f: unbalanced code fence (${n}x \`\`\`)" >&2; bad=1; fi
+  done <<< "$(git ls-files '*.md' "${skip[@]}")"
+  if command -v node >/dev/null; then
+    for f in web/*.js; do node --check "$f" || bad=1; done
+  fi
+  return "$bad"
+}
+
+if [[ "$MODE" == "lint" ]]; then
+  run_step lint lint_text
+elif [[ "$MODE" == "build-only" ]]; then
   run_step build go build ./...
 else
+  run_step lint lint_text
   files="$(gofmt -l .)"
   if [[ -n "$files" ]]; then
     printf '%s\n' "$files" >&2

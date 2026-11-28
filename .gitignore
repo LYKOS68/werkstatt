@@ -9,3 +9,6 @@
 
 # coverage report, rewritten by every go run . coverage
 /data/coverage.json
+
+# local pipeline logs (scripts/pipeline.sh)
+/.pipeline-logs/

@@ -110,6 +110,7 @@ Zur Laufzeit von `main.go`:
 | `go run .` | `loadLists` + `readClasses`; fehlt eins → `loadDictionary` (mit `markClass`) → `scanText` für `docs/lyrics/` → `SortWords` → Listen schreiben |
 | `go run . <ordner>…` | wie oben, aber mit den angegebenen Ordnern statt `docs/lyrics/` |
 | `go run . coverage` | `go test -cover -json ./...` → `runCoverage` → `data/coverage.json` (atomar, nicht in git) für das Dashboard |
+| `scripts/pipeline.sh [--quick\|--full\|--build-only\|--lint]` | `lint_text` (Leerraum am Zeilenende, CRLF, Markdown: nur 2-Leerzeichen-Umbruch, ausgeglichene Code-Zäune, `node --check web/*.js`; ohne `docs/`, `grindoff-archiv/`, `data/`) → gofmt → vet → test → build; CI ruft `--lint` als eigenen Schritt; Logs in `.pipeline-logs/` (nicht in git) |
 | `go run . reimarchiv` | `lyrics.list()` → `reimarchiv.Build` → `data/reimarchiv.json` (atomar); liest nur den Bestand, nie `docs/` |
 | `go run . serve` | API und `web/` auf `localhost:8000`; `go run main.go serve` baut seit `api.go`/`store.go` nicht mehr |
 | `go run . agent` | Agent-Bridge auf `127.0.0.1:8001`, Route `GET /agent?token=…` (WebSocket); `loadToken` legt das Agent-Token an |
