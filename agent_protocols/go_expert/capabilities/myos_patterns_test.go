@@ -1,0 +1,75 @@
+package capabilities
+
+import (
+	"errors"
+	"sync"
+	"testing"
+)
+
+func TestDispatcher(t *testing.T) {
+	d := NewDispatcher[string, int]()
+	if err := d.Dispatch("missing", 1); !errors.Is(err, ErrUnknownKind) {
+		t.Fatalf("want ErrUnknownKind, got %v", err)
+	}
+	got := 0
+	if err := d.Register("add", func(v int) error { got += v; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Dispatch("add", 3); err != nil || got != 3 {
+		t.Fatalf("dispatch: got=%d err=%v", got, err)
+	}
+}
+
+func TestEventRingWraps(t *testing.T) {
+	r := NewEventRing[int](3)
+	for _, v := range []int{1, 2, 3, 4} {
+		r.Add(v)
+	}
+	got := r.Snapshot()
+	want := []int{2, 3, 4}
+	if len(got) != len(want) {
+		t.Fatalf("got %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %v want %v", got, want)
+		}
+	}
+}
+
+func TestSnapshotStoreConcurrentUpdates(t *testing.T) {
+	type state struct{ Count int }
+	s := NewSnapshotStore(&state{})
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 50; j++ {
+				s.Update(func(current *state) *state {
+					return &state{Count: current.Count + 1}
+				})
+			}
+		}()
+	}
+	wg.Wait()
+	if got := s.Load().Count; got != 1000 {
+		t.Fatalf("got count %d want 1000", got)
+	}
+}
+
+func TestRectHalfOpenGeometry(t *testing.T) {
+	a := Rect{Left: 0, Top: 0, Right: 10, Bottom: 10}
+	if !a.Contains(Point{X: 0, Y: 0}) || a.Contains(Point{X: 10, Y: 9}) {
+		t.Fatal("half-open containment violated")
+	}
+	b := Rect{Left: 5, Top: 5, Right: 15, Bottom: 15}
+	got, ok := a.Intersection(b)
+	if !ok || got != (Rect{Left: 5, Top: 5, Right: 10, Bottom: 10}) {
+		t.Fatalf("intersection=%v ok=%v", got, ok)
+	}
+	clamped, ok := (Rect{Left: -5, Top: 2, Right: 5, Bottom: 12}).Clamp(a)
+	if !ok || clamped != (Rect{Left: 0, Top: 0, Right: 10, Bottom: 10}) {
+		t.Fatalf("clamp=%v ok=%v", clamped, ok)
+	}
+}
