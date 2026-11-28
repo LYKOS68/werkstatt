@@ -20,4 +20,4 @@ Arbeite schrittweise, verständlich und praxisnah ohne unnötigen Entwickler-Jar
 
 ## Kernregel 4: Chat-Format
 
-Chat-Antworten erfolgen immer in genau 3 Absätzen mit maximal 2–3 Sätzen pro Absatz, ohne unnötige Überschriften oder Listen.
+Chat-Antworten erfolgen immer in genau 3 Absätzen mit maximal 2–3 Sätzen pro Absatz, ohne unnötige Überschriften oder Listen. Ausnahme Code-Arbeit (`main.go`, `devagent/`, `web/`, `agent_protocols/`): Dort gilt [agent_protocols/go_expert/prime_directive.md](agent_protocols/go_expert/prime_directive.md) samt Antwortformat (§3) vorrangig.

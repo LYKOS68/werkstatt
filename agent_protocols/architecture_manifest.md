@@ -165,6 +165,7 @@ Entwicklungsbetrieb (3 Terminals):
 | 2026-11-28 | Live-Reload (Air, Browser-Sync); Agent-Bridge `devagent` mit `x/net/websocket`; Chat in `web/`; §6 Komponentenstatus |
 | 2026-11-28 | Chat-Panel: einklappen, maximieren, Größe per Griff (Pointer Events, touchfähig); `Cache-Control: no-cache` für `web/` |
 | 2026-11-28 | Kopfnavigation: Vokal-Sprung ohne a/e/i/o in `web/app.js` |
+| 2026-11-28 | `AGENTS.md` Kernregel 4: Vorrang der Prime Directive bei Code-Arbeit |
 | 2026-11-28 | GitHub-`main` (Kanal-Dateien: `AGENTS.md`, `GEMINI.md`, `LOCK_CONTRACT.md`, `kanal.md`, `readme`, `pck/`) eingemischt, ohne gemeinsame Historie; nichts gelöscht |
 | 2026-11-28 | Branch `frontend` auf GitHub; `.gitignore` (Binary `werkstatt`); Agent-Token für `/agent` (`handshake`, `loadToken`, `web/api.js`); Zielstruktur der Module (§1) |
 | 2026-11-28 | Slot-System in `web/canvas.js`: Slot-Schlüssel mit optionalem Index, dynamische Anker pro Fensterseite, mehrere Kanten pro Seite; Ladelogik an `opencode.json` angeglichen |
