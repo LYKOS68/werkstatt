@@ -27,7 +27,6 @@ RUN_ID="${GITHUB_RUN_ID:-local-$(date -u +%Y%m%dT%H%M%SZ)}"
 LOG_DIR="${LOG_DIR:-$ROOT/.pipeline-logs}"
 mkdir -p "$LOG_DIR"
 command -v go >/dev/null 2>&1 || { echo "ERROR: go toolchain missing" >&2; exit 127; }
-
 LOG_FILE="$LOG_DIR/run-$RUN_ID.log"
 CONSOLE_FILE="$LOG_DIR/console-$RUN_ID.log"
 SUMMARY_FILE="$LOG_DIR/summary-$RUN_ID.md"
@@ -52,11 +51,11 @@ run_step() {
   duration=$((end-start))
   if [[ "$rc" -eq 0 ]]; then
     log info pipeline step_passed "$name duration_seconds=$duration"
-    printf '| %s | pass | %ss |\\n' "$name" "$duration" >> "$SUMMARY_FILE"
+    printf '| %s | pass | %ss |\n' "$name" "$duration" >> "$SUMMARY_FILE"
     return 0
   fi
   log error pipeline step_failed "$name exit_code=$rc duration_seconds=$duration"
-  printf '| %s | fail (exit %s) | %ss |\\n' "$name" "$rc" "$duration" >> "$SUMMARY_FILE"
+  printf '| %s | fail (exit %s) | %ss |\n' "$name" "$rc" "$duration" >> "$SUMMARY_FILE"
   return "$rc"
 }
 
@@ -96,7 +95,7 @@ if [[ "$MODE" == "build-only" ]]; then
 else
   files="$(gofmt -l .)"
   if [[ -n "$files" ]]; then
-    printf '%s\\n' "$files" >&2
+    printf '%s\n' "$files" >&2
     log error formatting gofmt_required "$files"
     exit 1
   fi
