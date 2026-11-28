@@ -70,6 +70,7 @@ Ordner/Package entsteht erst mit echtem Code (Prime Directive §9.2), nie leer a
 | Reimarchiv | `main.go` (Generator, Datenebene, API), `web/rhyme.js`, `docs/*_one_syllable.json` | `reimarchiv/` ab > 500 Zeilen `main.go` | vorhanden |
 | Modellverwaltung | `devagent/devagent.go` (`backends`, Auto-Routing) | `modelle/` erst mit eigener Logik (z. B. Modellwahl pro Backend) | Ansatz in `devagent` |
 | Monitoring | – | `monitoring/` erst mit erstem Messwert | geplant |
+| MyOS→Go-Referenz | `agent_protocols/go_expert/capabilities/myos_patterns.go`, `agent_protocols/go_expert/capabilities/myos_patterns_test.go`, `agent_protocols/go_expert/references/myos_go_mapping.md`, `scripts/pipeline.sh`, `.github/workflows/go-ci.yml` | Dispatch, Ringpuffer, Snapshot, Geometrie, JSON-Logger, lokale Build-/Dokumentations-Pipeline, GitHub Actions | Additive Referenz und CI-Pipeline, nicht an Laufzeit verdrahtet | angelegt |
 
 ## 2. Ladelogik
 
@@ -165,6 +166,7 @@ Entwicklungsbetrieb (3 Terminals):
 
 | Datum | Änderung |
 |---|---|
+| 2026-11-28 | MyOS→Go-Mapping, Build-/Log-/Profiler-Muster, Go-Referenzmechaniken und lokale/CI-Pipeline ergänzt. Keine MyOS-Daten übernommen. |
 | 2026-11-28 | Manifest angelegt; `go.mod` angelegt; `sorting_algorithm.go` in `main.go` eingebunden |
 | 2026-11-28 | `prime_directive.md`: Antwortregeln (§3), Warnungscodes (§4), Datei- und Dokumentationsdisziplin (§9) |
 | 2026-11-28 | Vokallisten und Lyrics nach `docs/` verschoben; `dataDir`, `listPath` in `main.go`; Lesesperre `DOCS_READ_BLOCK` (§3) |
