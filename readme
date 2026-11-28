@@ -1,0 +1,18 @@
+# werkstatt – Arbeitsplatz für OFFGRIDYT
+
+## Was `werkstatt` ist
+
+`werkstatt` ist der zentrale Arbeits- und Produktionsordner für den YouTube-Kanal **OFFGRIDYT** (`https://www.youtube.com/@offgrid68-tv`). Hier entstehen keine theoretischen Trockenübungen, sondern echte eigene Systeme, Workflows und Inhalte direkt für den Kanal.
+
+## Was hier gemacht wird
+
+- **Große Projekte bauen:** Schrittweise Umsetzung der drei Bau-Reihen **RAP-LAB**, **REIMARCHIV und GENERATOR** sowie **PROMPT ARCHIV und SESSIONPROTOKOLLE** — ehrlich und nachvollziehbar vom leeren Startpunkt bis zum funktionierenden Ergebnis.
+- **Praxis-Formate produzieren:** Konkrete Videos und Workflows zu **Texte schreiben mit KI**, **Pipelines bauen mit KI** und **Thematiken finden mit KI**, inklusive daraus entstehender Methoden, Mini-Tools und Shorts.
+- **Realitätscheck mit KI:** Gezeigt wird ungeschönt, was mit KI wirklich funktioniert, wo sie hilft und wo man selbst mitdenken und steuern muss.
+
+## Orientierung im Ordner
+
+- **[kanal.md](file:///C:/Users/RPC/Documents/GitHub/werkstatt/kanal.md):** Zielgruppe, Abgrenzung, Video-Aufbau und KI-Arbeitsweise von OFFGRIDYT.
+- **[LOCK_CONTRACT.md](file:///C:/Users/RPC/Documents/GitHub/werkstatt/LOCK_CONTRACT.md) & [AGENTS.md](file:///C:/Users/RPC/Documents/GitHub/werkstatt/AGENTS.md):** Verbindliche Regeln, Ordner-Bereiche und Schutzvertrag.
+- **`pck/` ([PCK-user.json](file:///C:/Users/RPC/Documents/GitHub/werkstatt/pck/PCK-user.json)):** User-Direktiven, Ressourcen und Grenzen.
+- **`grindoff-archiv/`:** Verbindlich gesperrter Archiv-Bereich (Zugriff ausschließlich auf ausdrückliche User-Anforderung).
