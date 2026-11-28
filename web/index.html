@@ -10,10 +10,14 @@
 <body>
 <header class="bar">
   <strong class="brand">Einsilber</strong>
-  <input id="q" type="search" placeholder="Reim: Nacht, aus …" autocomplete="off">
-  <nav id="jump" aria-label="Zu Vokal springen"></nav>
-  <nav id="pos" class="seg" aria-label="Wortart"></nav>
-  <div class="edges">
+  <nav id="tabs" class="seg" role="tablist" aria-label="Bereich">
+    <button role="tab" data-view="status" aria-selected="false">Status</button>
+    <button role="tab" data-view="canvas" aria-selected="false">Canvas</button>
+  </nav>
+  <input id="q" class="canvas-only" type="search" placeholder="Reim: Nacht, aus …" autocomplete="off">
+  <nav id="jump" class="canvas-only" aria-label="Zu Vokal springen"></nav>
+  <nav id="pos" class="seg canvas-only" aria-label="Wortart"></nav>
+  <div class="edges canvas-only">
     <select id="line-style" aria-label="Linienstil">
       <option value="solid">── durchgezogen</option>
       <option value="dashed">╌╌ gestrichelt</option>
@@ -23,17 +27,44 @@
     <button id="edge-clear" title="Alle Kanten lösen">Lösen</button>
   </div>
   <button id="chat-toggle" aria-expanded="false" aria-controls="chat">Agent-Chat</button>
-  <div class="zoom">
+  <div class="zoom canvas-only">
     <button data-zoom="out" aria-label="Verkleinern">−</button>
     <button data-zoom="fit">Alles</button>
     <button data-zoom="in" aria-label="Vergrößern">+</button>
   </div>
 </header>
+<nav id="wins" class="winbar canvas-only" aria-label="Fenster öffnen und schließen"></nav>
 <div id="viewport">
   <canvas id="map" aria-hidden="true"></canvas>
   <div id="world"></div>
+  <canvas id="lines" aria-hidden="true"></canvas>
 </div>
 <p id="status">Lade Listen …</p>
+<main id="dash" hidden aria-label="Systemstatus">
+  <p id="dash-error" class="dash-error" hidden></p>
+  <div class="tiles">
+    <div class="tile"><span>Laufzeit</span><b data-k="uptime">–</b></div>
+    <div class="tile"><span>Goroutinen</span><b data-k="goroutines">–</b></div>
+    <div class="tile"><span>Speicher</span><b data-k="heap">–</b></div>
+    <div class="tile"><span>Fehler (web · agent)</span><b data-k="errors">–</b></div>
+    <div class="tile"><span>Inventar · Lyrics · Aufgaben</span><b data-k="counts">–</b></div>
+  </div>
+  <div class="cards">
+    <section class="card"><h2>Testabdeckung je Package</h2>
+      <p class="legend"><i style="--c: var(--verb)"></i>abgedeckt <i style="--c: var(--other)"></i>nicht abgedeckt <i style="--c: var(--accent)"></i>Test fehlgeschlagen</p>
+      <canvas data-chart="coverage"></canvas><p class="note" data-k="covtime"></p></section>
+    <section class="card wide"><h2>Speicher in MB (letzte 5 min)</h2><canvas data-chart="heap"></canvas></section>
+    <section class="card wide"><h2>Kanban: kumulativer Fluss</h2>
+      <p class="legend"><i style="--c: var(--other)"></i>Backlog <i style="--c: var(--adj)"></i>In Arbeit <i style="--c: var(--verb)"></i>Fertig</p>
+      <canvas data-chart="flow"></canvas><p class="note" data-k="cycle"></p></section>
+    <section class="card"><h2>Tests</h2>
+      <table><thead><tr><th>Package</th><th>ok</th><th>fehl</th><th>Abdeckung</th></tr></thead><tbody data-table="tests"></tbody></table>
+    </section>
+    <section class="card"><h2>Letzte Anfragen</h2>
+      <table><thead><tr><th>Zeit</th><th>Anfrage</th><th>Status</th><th>ms</th></tr></thead><tbody data-table="recent"></tbody></table>
+    </section>
+  </div>
+</main>
 <aside id="chat" hidden aria-label="Agent-Chat">
   <span id="chat-grip" title="Größe ändern · Doppelklick: Standardgröße"></span>
   <header class="chat-head">

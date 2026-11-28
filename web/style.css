@@ -48,11 +48,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #edge-clear:hover:not(:disabled) { background: var(--chip); }
 #edge-clear:disabled { opacity: .4; cursor: default; }
 
-/* Viewport holds all pointer listeners; #map draws grid and links, #world carries the DOM windows. */
+/* Viewport holds all pointer listeners; #map draws the grid, #world carries the DOM windows, #lines draws edges on top. */
 #viewport { position: fixed; inset: 0; touch-action: none; cursor: grab; }
 #viewport.is-panning { cursor: grabbing; }
 #viewport.is-linking { cursor: crosshair; user-select: none; }
-#map { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#map, #lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #world { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
 #status { position: fixed; bottom: 16px; left: 50%; translate: -50%; color: var(--muted); font-size: 13px; }
 
@@ -63,6 +63,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
   transition: opacity .2s;
 }
 .win.is-empty { opacity: .35; }
+.win[hidden] { display: none; }
+/* Window bar: canvas only, bottom left, so the top bar keeps its space; the chat sits bottom right. */
+.winbar {
+  position: fixed; left: 12px; bottom: 12px; z-index: 10; display: flex; gap: 2px; max-width: calc(100% - 24px); overflow-x: auto;
+  padding: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow);
+}
+.winbar button { min-width: 32px; min-height: 32px; padding: 4px 8px; border: 0; border-radius: 6px; background: var(--chip); color: var(--fg); font: inherit; font-weight: 600; }
+.winbar button[aria-pressed="false"] { background: none; color: var(--muted); text-decoration: line-through; }
 .win-head {
   display: flex; align-items: baseline; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line);
   cursor: move; touch-action: none; user-select: none;
@@ -90,6 +98,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .anchor.is-linked::after { background: var(--edge); border-color: var(--edge); }
 .anchor[data-slot]:not([data-slot="0"])::after { border-style: dashed; }
 .anchor:hover::after, .anchor.is-target::after { transform: scale(1.5); border-color: var(--edge); }
+.unlink { position: absolute; width: 22px; height: 22px; margin: -11px; padding: 0; border: 1px solid var(--edge); border-radius: 50%; background: var(--chip); color: var(--accent); font: 600 16px/1 system-ui, sans-serif; cursor: pointer; touch-action: none; }
+.unlink[hidden] { display: none; }
 
 /* Agent chat: floating panel, independent of the canvas transform. */
 #chat {
@@ -135,3 +145,35 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #chat-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 #chat-send, #chat-cancel { padding: 0 12px; border: 0; border-radius: 8px; background: var(--fg); color: var(--surface); font-size: 13px; }
 #chat-cancel { background: var(--accent); }
+
+/* Tabs: Status (dashboard) and Canvas. The canvas stays laid out but invisible on Status, so zoom, pan and
+   window positions survive the switch; visibility also stops it from taking pointer events. */
+#tabs button[aria-selected="true"] { background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
+/* :is() with the ids, so this outranks #jump { display: flex } and friends. */
+body[data-view="status"] :is(#q, #jump, #pos, #wins, .edges, .zoom) { display: none; }
+body[data-view="status"] :is(#viewport, #status) { visibility: hidden; }
+
+/* Dashboard */
+#dash { position: fixed; inset: var(--bar-bottom, 72px) 12px 12px; z-index: 5; overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 12px; align-content: start; }
+#dash[hidden] { display: none; }
+.dash-error { padding: 8px 12px; border-radius: 8px; background: var(--chip); color: var(--accent); font-size: 13px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.tile, .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
+.tile { padding: 10px 14px; display: flex; flex-direction: column; gap: 2px; }
+.tile span { color: var(--muted); font-size: 12px; }
+.tile b { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+/* Responsive grid: as many 340px columns as fit; time series span two columns once there is room,
+   dense fills the gaps they leave. One column on phones. */
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); grid-auto-flow: dense; gap: 12px; }
+@media (min-width: 760px) { .card.wide { grid-column: span 2; } }
+.card { padding: 12px 14px; min-width: 0; }
+.card h2 { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.card canvas { display: block; width: 100%; height: 190px; }
+.card table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.card th { text-align: left; color: var(--muted); font-weight: 400; padding: 2px 6px 4px 0; border-bottom: 1px solid var(--line); }
+.card td { padding: 3px 6px 3px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.card tr:last-child td { border-bottom: 0; }
+.card td.fail { color: var(--accent); font-weight: 600; }
+.note { margin-top: 6px; color: var(--muted); font-size: 12px; }
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: -4px 0 6px; color: var(--muted); font-size: 12px; }
+.legend i { display: inline-block; width: 10px; height: 10px; margin-right: -8px; border-radius: 2px; background: var(--c); vertical-align: -1px; }

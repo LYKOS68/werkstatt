@@ -17,6 +17,11 @@ export const getVowel = id => json(`/api/vowels/${encodeURIComponent(id)}`)
 export const getWords = id => json(`/api/vowels/${encodeURIComponent(id)}/words`)
 
 export const getAgentToken = () => json('/api/agent-token').then(b => b.token)
+export const getHealth = () => json('/api/health')
+
+// Layout is the whole canvas state ({pos, groups}); PUT replaces it and answers with the stored, sorted form.
+export const getLayout = () => json('/api/layout')
+export const putLayout = layout => send('PUT', '/api/layout', layout)
 
 // crud gives list/get/create/update/remove for one table; update replaces the whole record.
 const crud = base => ({

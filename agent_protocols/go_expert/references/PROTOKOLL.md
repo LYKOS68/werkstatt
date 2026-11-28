@@ -48,7 +48,7 @@ Die Darstellung besteht aus zwei übereinanderliegenden Ebenen. Diese Trennung i
 **Ebene 1 – `<canvas id="map">`: interaktive Karte**
 - Zeichnet ausschließlich Vektorgrafik über `const ctx = canvas.getContext('2d')`: Orientierungsnetz (Raster) und Verbindungslinien zwischen Vokalgruppen bzw. Reimen.
 - Enthält keine Texte von Wortlisten und keine anklickbaren Objekte. Events werden **nie** auf gezeichnete Canvas-Objekte gemappt (kein eigenes Hit-Testing).
-- Zeichnen pro Frame: `ctx.setTransform(1, 0, 0, 1, 0, 0)`, `ctx.clearRect(...)`, dann `ctx.setTransform(k * dpr, 0, 0, k * dpr, x * dpr, y * dpr)`, dann `drawGrid()` und `drawLinks()` (Closures in `createCanvas`, lesen `ctx`, `view`, `wins`, `links`).
+- Zeichnen pro Frame: je für `#map` und `#lines` `setTransform(1, 0, 0, 1, 0, 0)`, `clearRect(...)`, dann `setTransform(k * dpr, 0, 0, k * dpr, x * dpr, y * dpr)`; danach `drawGrid()` auf `#map` und `drawEdges()` auf `#lines` (Closures in `createCanvas`, lesen `ctx`, `ectx`, `view`, `wins`, `edges`).
 - Schärfe: `canvas.width = innerWidth * devicePixelRatio`, Neuberechnung in `window.addEventListener('resize', onResize)`.
 
 **Ebene 2 – `<div id="world">`: Vokalgruppen als DOM**
@@ -79,10 +79,10 @@ Die Darstellung besteht aus zwei übereinanderliegenden Ebenen. Diese Trennung i
 |---|---|---|
 | `web/api.js` | `getAll()`, `getVowels()`, `getVowel(id)`, `getWords(id)`; wirft `Error` mit dem `error`-Feld der API | nein |
 | `web/rhyme.js` | `rhymeKey(word)`, `families(words)`, `match(groups, query)` | nein |
-| `web/canvas.js` | `createCanvas(viewport, world, map)` → `{ add(el, x, y), setLinks(links), fit(), focus(el), zoomBy(f) }`, intern `applyView`, `drawGrid`, `drawLinks`, `toWorld`, `animateTo` | nur `#map`, `#world`, `#viewport` |
-| `web/app.js` | keine (Einstieg) | ja, über `createWindow(data)`, `renderWindows(wins)`, `sharedLinks(wins)` |
+| `web/canvas.js` | `createCanvas(viewport, world, map, lines)` → `{ add(el, x, y), setLayout, onLayout, onEdges, fit(), focus(el), zoomBy(f) }`, intern `applyView`, `drawGrid`, `drawEdges`, `toWorld`, `animateTo` | nur `#map`, `#world`, `#lines`, `#viewport` |
+| `web/app.js` | keine (Einstieg) | ja, über `createWindow(data)`, `renderWindows(wins)` |
 
-Verbindungslinien: `sharedLinks(wins)` liefert `[]{ a: HTMLElement, b: HTMLElement, n: number }`, `n` = gemeinsame Wörter zweier Vokale (z. B. „Haus“ in a und u). `drawLinks` zeichnet sie mit `lineWidth = (1 + log2(n)) / view.k`.
+Verbindungslinien: nur Kanten (Anker ziehen); automatische Linien zwischen Fenstern gibt es nicht. `drawEdges` zeichnet auf `#lines` über den Fenstern.
 
 ## 7. Performance-Regeln
 

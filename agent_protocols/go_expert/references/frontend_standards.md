@@ -15,23 +15,26 @@ Ladeschritt 5. Regeln für `web/`. Abgeleitet aus dem Bestand.
 
 | Datei | Zuständig | Verboten |
 |---|---|---|
-| `api.js` | HTTP + WebSocket (`getAll`, `connectAgent`); Fehler als `Error` mit `body.error` | DOM-Zugriff |
+| `api.js` | HTTP + WebSocket (`getAll`, `getLayout`, `putLayout`, `connectAgent`); Fehler als `Error` mit `body.error` | DOM-Zugriff |
 | `rhyme.js` | reine Reimlogik (`rhymeKey`, `families`, `match`) | DOM, I/O |
 | `canvas.js` | View-Matrix, Zeichnen, Pointer-Routing, Kanten-Manager, Anker | Datenabruf, Fachlogik |
-| `app.js` | Verdrahtung: Daten → Fenster, Filter, Statusanzeigen, Chat | eigene Zeichenlogik |
+| `app.js` | Verdrahtung: Daten → Fenster, Filter, Statusanzeigen, Chat; Tabs (`setView`); Dashboard: `createStore` (Polling, eingefrorener Zustand), `flow` (kumulativer Fluss, Durchlaufzeit), `createDashboard` (eigener View-Zustand), `drawChart` (Canvas 2D: `stack`, `line` mit `smoothTo`, `flow`), `updateRows` | Zeichenlogik für `#map` und `#lines` (gehört in `canvas.js`) |
 | `style.css` | Tokens in `:root`, Dark Mode per `prefers-color-scheme` | Farben außerhalb der Tokens |
 
 Neue Funktion → bestehende Datei nach Zuständigkeit. Neues Modul nur mit Manifest-Eintrag (`prime_directive.md` §9).
 
 ## Performance
 
-1. **Ein View-Zustand:** `view {x, y, k}` treibt `#map` (`ctx.setTransform`) und `#world` (CSS `matrix()`) im selben Frame.
+1. **Ein View-Zustand:** `view {x, y, k}` treibt `#map` und `#lines` (`setTransform`) und `#world` (CSS `matrix()`) im selben Frame.
 2. **Frame-Bündelung:** Änderungen über `update()` → höchstens ein `requestAnimationFrame` pro Frame. Kein Zeichnen direkt im Event-Handler.
 3. **Keine Layout-Lesungen im Hot Path:** Fenster-Rechtecke aus `wins`-Map, nie `getBoundingClientRect` in `pointermove`.
 4. **Ein DOM-Write pro Fenster:** Inhalt als String, ein `innerHTML` pro Render.
-5. **Event-Delegation:** ein Listener je Container (`#viewport`, `#world`, `#jump`, `#pos`), Routing über `closest()`.
+5. **Event-Delegation:** ein Listener je Container (`#viewport`, `#world`, `#jump`, `#pos`, `#wins`), Routing über `closest()`.
 6. **Animation in JS** (`animateTo`), keine CSS-Transitions auf transformierten Ebenen, sonst laufen Canvas und DOM auseinander.
 7. **Strichstärken und Dashes durch `view.k` teilen**, damit sie bei jedem Zoom gleich dick bleiben.
+
+8. **Dashboard zeichnet nur bei Änderung:** `drawChart` läuft, wenn sich das JSON der Diagrammdaten, die Kartengröße (`ResizeObserver`) oder das Farbschema ändert; Tabellen schreiben nur geänderte Zellen (`updateRows`).
+9. **Polling nur sichtbar:** `createStore` fragt alle 5 s ab, nur auf dem Tab Status und bei sichtbarer Seite; nächste Abfrage erst nach Ende der letzten.
 
 ## Interaktion
 
@@ -44,7 +47,7 @@ Neue Funktion → bestehende Datei nach Zuständigkeit. Neues Modul nur mit Mani
 ## Zustand und Speicher
 
 1. **`localStorage`/`sessionStorage` nur in `try/catch`.** Die Seite funktioniert ohne Speicher.
-2. **Schlüssel `einsilber-<bereich>`:** `einsilber-edges`, `einsilber-chat`, `einsilber-chat-ui`.
+2. **Schlüssel `einsilber-<bereich>`:** `einsilber-edges`, `einsilber-chat`, `einsilber-chat-ui`, `einsilber-view`.
 3. **Daten aus dem Speicher validieren** (Typen, erlaubte Werte), bevor sie genutzt werden.
 
 ## Konventionen

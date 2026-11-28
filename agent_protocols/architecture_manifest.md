@@ -17,9 +17,9 @@ Fremdabhängigkeiten (freigegeben, Prime Directive Regel 2):
 ```
 main.go                                   package main
 ├── Standardbibliothek: bufio, bytes, encoding/json, io/fs, net/http, os, path/filepath, strings, unicode
-├── api.go                                  package main, HTTP-Ebene Bestand: handleList/Get/Create/Update/Delete[T], readBody, writeStoreError; Routen in newMux (main.go); withErrorLog (5xx/Panic → errlog, Ringpuffer `recent`, Context-Carrier `errorNote`)
+├── api.go                                  package main, HTTP-Ebene Bestand: handleList/Get/Create/Update/Delete[T], readBody, writeStoreError; Routen in newMux (main.go); handleLayoutGet/Put; withErrorLog (5xx/Panic → errlog, Ringpuffer `recent`, Context-Carrier `errorNote`)
 │   └── api_test.go                       go test: echter Router über httptest, alle Bestand-Routen, Statuscodes, Header
-├── store.go                                package main, Datenebene Bestand: InventoryItem, LyricProject, KanbanTask, table[T] (CRUD, filter, RWMutex, atomares Schreiben), KANON-Adresse aus LYKOS68/ZTI2
+├── store.go                                package main, Datenebene Bestand: InventoryItem, LyricProject, KanbanTask, table[T] (CRUD, filter, RWMutex, atomares Schreiben), Layout + layoutStore (`data/layout.json`), KANON-Adresse aus LYKOS68/ZTI2
 │   ├── Standardbibliothek: encoding/json, errors, fmt, io/fs, os, path/filepath, slices, sync
 │   └── store_test.go                     go test: Address, CRUD, abgelehnte Schreibvorgänge, kaputte/handeditierte Datei, Temp-Dateien, Parallelität
 ├── agent_protocols/go_expert/capabilities   package capabilities
@@ -39,11 +39,11 @@ main.go                                   package main
 .air.toml               Air: Rebuild + Neustart von serve bei *.go-Änderungen
 opencode.json           Instruction-Bündel: Reihenfolge der Ladeschritte (Quelle für §2)
 
-web/index.html          Werkzeugleiste (Wortart-Filter, Linienstil, Kantenstatus), Fenster-Vorlage mit 4 Ankern (Slot 0)
-└── web/app.js          Vokal-Sprung ohne a/e/i/o, Filter nach Wortart, Kantenstatus, Agent-Chat (Log in sessionStorage)
-    ├── web/api.js      → HTTP → main.go serve (/api/...); inventory/lyrics/tasks (list, get, create, update, remove); connectAgent → getAgentToken (/api/agent-token) → WebSocket → main.go agent (/agent?token=…)
+web/index.html          Werkzeugleiste (Tabs Status/Canvas, Wortart-Filter, Linienstil, Kantenstatus), Dashboard `#dash`, Fenster-Vorlage mit 4 Ankern (Slot 0)
+└── web/app.js          Tabs (CSS-Umschaltung, Canvas bleibt erhalten), Dashboard (Store mit Polling, Canvas-Diagramme, Tabellen), Vokal-Sprung ohne a/e/i/o, Filter nach Wortart, Kantenstatus, Agent-Chat (Log in sessionStorage)
+    ├── web/api.js      → HTTP → main.go serve (/api/...); getHealth (/api/health); getLayout, putLayout (/api/layout); inventory/lyrics/tasks (list, get, create, update, remove); connectAgent → getAgentToken (/api/agent-token) → WebSocket → main.go agent (/agent?token=…)
     ├── web/rhyme.js
-    └── web/canvas.js   Navigation, Verbindungsstatus-Manager (Kanten, Slots pro Fensterseite, Linienstile, localStorage)
+    └── web/canvas.js   Navigation, Verbindungsstatus-Manager (Kanten, Slots pro Fensterseite, Linienstile, localStorage), Gruppentabelle, Einrasten, Layout (`setLayout`, `onLayout`)
 ```
 
 Datenfluss:
@@ -104,6 +104,7 @@ Zur Laufzeit von `main.go`:
 |---|---|
 | `go run .` | `loadLists` + `readClasses`; fehlt eins → `loadDictionary` (mit `markClass`) → `scanText` für `docs/lyrics/` → `SortWords` → Listen schreiben |
 | `go run . <ordner>…` | wie oben, aber mit den angegebenen Ordnern statt `docs/lyrics/` |
+| `go run . coverage` | `go test -cover -json ./...` → `runCoverage` → `data/coverage.json` (atomar, nicht in git) für das Dashboard |
 | `go run . serve` | API und `web/` auf `localhost:8000`; `go run main.go serve` baut seit `api.go`/`store.go` nicht mehr |
 | `go run . agent` | Agent-Bridge auf `127.0.0.1:8001`, Route `GET /agent?token=…` (WebSocket); `loadToken` legt das Agent-Token an |
 
@@ -123,7 +124,9 @@ Entwicklungsbetrieb (3 Terminals):
 | `docs/word_classes.json` | Wortarten je Wort | lesen + schreiben | verboten |
 | `docs/lyrics/*.txt` | Textquellen des Generators | lesen | verboten |
 | `docs/*.md` | Entwürfe, Sammlungen | nur bei explizitem Ordner-Argument | verboten |
+| `data/coverage.json` | Testabdeckung je Package (`coverageReport`), nicht in git | schreiben (`go run . coverage`, `writeCoverage`), lesen (`readCoverage`) | erlaubt |
 | `data/errors.jsonl` | Fehlerprotokoll von `serve` und `agent`: eine Zeile je 5xx, Absturz oder fehlgeschlagenem Agent-Lauf, nicht in git | anhängen (`errlog.Append`) | erlaubt |
+| `data/layout.json` | Canvas-Layout (`Layout`: `pos`, `groups`), entsteht beim ersten PUT | lesen + schreiben (`layoutStore`, atomar) | erlaubt |
 | `data/inventory.json`, `data/lyrics.json`, `data/kanban.json` | Bestand (`{next_id, records}`), versioniert in git; `data/*.tmp` in `.gitignore` | lesen + schreiben (`store.go`, `storeDir`) | erlaubt |
 
 **Direktive `DOCS_READ_BLOCK`:**
@@ -158,6 +161,11 @@ Entwicklungsbetrieb (3 Terminals):
 | Kante | Verbindung zweier Slot-Schlüssel verschiedener Fenster; Felder `a`, `b`, `style`; eine Seite trägt mehrere Kanten über getrennte Slots |
 | Linienstil | `solid`, `dashed`, `dotted`; gilt für neue Kanten, bleibt beim Umhängen erhalten |
 | Verbindungsstatus | Zustand des Kanten-Managers: `idle`, `connecting` (neue Kante), `detaching` (Kante aufgenommen) |
+| Gruppentabelle | `groups` in `canvas.js`: Fenster-ID → Gruppen-ID (kleinste Mitglieds-ID); einzige Quelle für gemeinsames Ziehen; jede Gruppe ≥ 2 Fenster, über Kanten-Kontakt zusammenhängend |
+| Einrasten | Beim Ziehen rastet eine bewegte Fensterkante innerhalb 12 Bildschirm-px bündig an einer fremden Kante ein; Kontakt mit Überlappung > 0 beim Loslassen verbindet die Gruppen, Eckkontakt nie |
+| Lösen | Tipp auf einen Anker, an dem ein Gruppenfenster anliegt, zeigt den Knopf `−` (`.unlink`), Tipp darauf trennt dieses Fenster; alternativ Alt oder Doppeltipp auf die Kopfzeile zieht ein Fenster allein; beim Loslassen hält es mindestens 24 Bildschirm-px Abstand zur Bounding Box der Restgruppe; die Restgruppe zerfällt in ihre zusammenhängenden Teile |
+| Layout | `{ pos: { <id>: [x, y] }, groups: [[<id>, …]] }`; Quelle `GET /api/layout` beim Start (`canvas.setLayout` vor `add`), nach jedem Loslassen ganzer Stand per `PUT /api/layout` (`createLayoutSync` in `app.js`: ein PUT zur Zeit, neuester Stand gewinnt); `pointercancel` stellt den Startzustand her |
+| Fensterleiste | `#wins` unten links, nur im Tab Canvas: ein Umschalter je Fenster (`aria-pressed` = offen); Schließen = `canvas.setClosed(el, true)` (verlässt die Gruppe, kein Einrastziel, keine Kanten gezeichnet), Öffnen zeigt und fokussiert; nicht gespeichert |
 | Agent-Bridge | Prozess `main.go agent`: nimmt Chat-Befehle per WebSocket an, startet ein CLI, streamt dessen Ausgabe zurück |
 | Backend-Alias | Name eines CLI in der Bridge: `claude`, `opencode`, `agy` |
 | Auto-Routing | Backend-Wahl `auto`: Architektur-Stichwörter oder > 300 Zeichen → `claude`, sonst `opencode` |
@@ -166,7 +174,6 @@ Entwicklungsbetrieb (3 Terminals):
 | Snapshot | Größe + Änderungszeit aller Repo-Dateien vor einem Lauf; Differenz = gemeldete Änderungen |
 | Chat-Panel | Zustand `open`, `collapsed`, `max`, `w`, `h` in `localStorage` (`einsilber-chat-ui`); Griff oben links, da unten rechts verankert |
 | Live-Reload | Air (Go, Prozessneustart) und Browser-Sync (Web, Seiten-Reload/CSS-Injektion) |
-| Gemeinsame-Wörter-Linie | Automatische Linie zwischen Fenstern mit gemeinsamen Wörtern, keine Kante |
 | Fragmentierung | Logik verteilt auf unnötig viele Dateien oder doppelte Symbole |
 | Lesesperre (`DOCS_READ_BLOCK`) | Verbot für Agenten, Inhalte unter `docs/` zu lesen (§3) |
 | Sitzung | Arbeitseinheit von ca. 2 h nach `session_guide.md`: Plan (Teil A, Nutzer), Leitfaden (Teil B, Agent), Rückmeldung |
@@ -179,6 +186,10 @@ Entwicklungsbetrieb (3 Terminals):
 | Kanban-Status | `backlog` (Standard), `in_progress`, `done` |
 | Atomares Schreiben | Temp-Datei im selben Ordner, `Sync`, `os.Rename` über die alte Datei; nie halb geschriebene Daten |
 | `next_id` | Zähler je Tabelle; gelöschte IDs werden nie neu vergeben |
+| Kumulativer Fluss | Kanban-Diagramm: je Zeitpunkt die Zahl der Aufgaben in Fertig / In Arbeit / Backlog als gestapelte Flächen, aus `created_at`, `started_at`, `done_at` |
+| Durchlaufzeit | Mittel von `done_at − started_at` über alle fertigen Aufgaben |
+| Dashboard | Tab Status (erster Tab): Kacheln, Diagramme (Testabdeckung gestapelt, Speicher als glatte Linie, Kanban als kumulativer Fluss) und Tabellen (Tests, letzte Anfragen) aus `GET /api/health` + Bestand-Listen |
+| Tab | Bereich der Oberfläche (`status`, `canvas`), umgeschaltet über `body[data-view]`; gespeichert in `einsilber-view` |
 | Fehlerprotokoll | `data/errors.jsonl`, Zeile = `errlog.Entry` (time, source `web`/`agent`, method, path, status, error, panic, context, payload ≤ 4 KiB, output, stack, snapshot); web: nur 5xx und Absturz, 4xx nie; agent: Lauf `failed` (Bundle, Start, Exit ≠ 0) und Absturz, abgelehnte Eingaben nie |
 | Session-Snapshot | Laufzeitzustand des schreibenden Prozesses beim Fehler: `uptime_s`, `goroutines`, `heap_bytes`, `recent` (Ringpuffer) |
 | Ringpuffer (`recent`) | `errlog.Ring`, je Prozess die letzten 32 Ereignisse (`what`, `result`, `ms`): web = Anfragen, agent = Läufe und `read`; feste Speichergröße |
@@ -206,6 +217,8 @@ Entwicklungsbetrieb (3 Terminals):
 | 2026-11-28 | GitHub-`main` (Kanal-Dateien: `AGENTS.md`, `GEMINI.md`, `LOCK_CONTRACT.md`, `kanal.md`, `readme`, `pck/`) eingemischt, ohne gemeinsame Historie; nichts gelöscht |
 | 2026-11-28 | Branch `frontend` auf GitHub; `.gitignore` (Binary `werkstatt`); Agent-Token für `/agent` (`handshake`, `loadToken`, `web/api.js`); Zielstruktur der Module (§1) |
 | 2026-11-28 | `store.go`: Datenebene Bestand (InventoryItem, LyricProject, KanbanTask), generische `table[T]` mit list/get/create/update/remove, Mutex, atomares Schreiben nach `data/`; noch keine Routen |
+| 2026-11-28 | Dashboard: Testabdeckung als gestapelte Balken (abgedeckt/nicht abgedeckt), Speicher als monotone Kurve (`smoothTo`), Kanban als kumulativer Fluss + Ø Durchlaufzeit; `KanbanTask` + `created_at`/`started_at`/`done_at` (server-gesetzt, `stampTask`, `table.stamp`); Raster mit breiten Zeitreihen-Karten; Store-Zustand eingefroren |
+| 2026-11-28 | Dashboard: Tab Status (erster Tab) + Canvas; `GET /api/health`, `go run . coverage` → `data/coverage.json`; `createStore`, `drawChart`, `updateRows` in `web/app.js` (Canvas 2D, keine Bibliothek); `writeAtomic` aus `table.save` gelöst; `frontend_standards.md` erlaubt Dashboard-Zeichnen in `app.js` |
 | 2026-11-28 | Package `errlog` (gemeinsam für serve und agent); Agent-Bridge schreibt fehlgeschlagene Läufe und Abstürze mit Prompt, Ausgabe-Ende, Kontext und Snapshot; Panic im Lauf beendet die Bridge nicht mehr; `read` liefert Ergebnis für den Ring |
 | 2026-11-28 | Fehlerprotokoll `data/errors.jsonl` (`.gitignore`): `withErrorLog` um den Router, Panic → JSON 500, Stack per `runtime.Callers` an der Fehlerstelle, Payload, Session-Snapshot mit Ringpuffer; `writeStoreError(w, r, err)` |
 | 2026-11-28 | Bestand-API: 15 Routen (`/api/inventory`, `/api/lyrics`, `/api/tasks`; GET, POST 201, PUT, DELETE 204) in `api.go`, Router in `newMux()`, `api_test.go`, `web/api.js` `crud`; Fallback „method not allowed“; Startbefehl `go run .` |
@@ -221,6 +234,7 @@ Entwicklungsbetrieb (3 Terminals):
 | Generator + Sortierung | `main.go`, `sorting_algorithm.go` | fertig | 2 Läufe identisch |
 | Wortarten | `main.go` (`markClass`, `classify`) | fertig, heuristisch | Verteilung per API |
 | REST-API | `main.go` (`newMux`, `serve`) | fertig | curl |
+| Dashboard | `web/app.js`, `web/index.html`, `web/style.css`, `api.go` (`handleHealth`), `main.go` (`runCoverage`) | fertig | `go test` (TestHealth); Headless-Browser Desktop hell + Handy dunkel: Daten geladen, Tab-Wechsel behält Zoom, Reload behält Tab, kein Konsolenfehler, kein Querscrollen |
 | Fehlerprotokoll | `errlog/errlog.go`, `api.go` (`withErrorLog`), `devagent.go` (`logRun`) | fertig für serve und agent | `go test ./...`: TestErrorLog, errlog (2 Prozesse × 300 Zeilen ohne Vermischung), TestRunErrorsLogged (echter WebSocket) |
 | Bestand-API | `api.go`, `web/api.js` | fertig, ohne UI | `go test` (TestAPI, 25 Anfragen über httptest); curl gegen `go run . serve`: 24/24 Statuscodes, `Location`, alte Routen unverändert |
 | Kanten-Logik, Anker, Slots, Linienstile | `web/canvas.js`, `web/index.html`, `web/style.css` | fertig, Slots ohne Browsercheck | `node --check`; Headless-Browser für Alt-Kanten: verbinden, lösen, umhängen, Reload |

@@ -158,6 +158,8 @@ In `details` stehen die harten Fakten: Dateipfad, Zeile, Compiler-Meldung.
    - `GET /api/vowels/{id}`: ein Vokal
    - `GET /api/vowels/{id}/words`: ein Vokal samt Wörtern
    - `GET /api/agent-token`: Agent-Token für die eigene Seite
+   - `GET /api/health`: Dashboard-Daten (Laufzeit, Fehlerzahlen, Testabdeckung)
+   - `GET|PUT /api/layout`: Canvas-Layout (`api.go`, `store.go`)
    - `GET|POST /api/{inventory,lyrics,tasks}`, `GET|PUT|DELETE /api/{inventory,lyrics,tasks}/{id}`: Bestand (`api.go`, `store.go`)
    - Fehler der API immer als JSON: `{"error": "..."}`
 8. **Fehler zurückgeben, nicht verschlucken.** `err` wird geprüft und an den Aufrufer weitergereicht oder als HTTP-Fehler beantwortet.

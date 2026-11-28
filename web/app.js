@@ -1,11 +1,11 @@
-// App wiring: load data, build windows, connect search and toolbar.
-import { getAll, connectAgent } from './api.js'
+// App wiring: load data, build windows, connect search and toolbar, dashboard tab.
+import { getAll, connectAgent, getHealth, getLayout, putLayout, inventory, lyrics, tasks as taskApi } from './api.js'
 import { families, match } from './rhyme.js'
 import { createCanvas } from './canvas.js'
 
 const $ = s => document.querySelector(s)
 const world = $('#world'), statusLine = $('#status'), input = $('#q')
-const canvas = createCanvas($('#viewport'), world, $('#map'))
+const canvas = createCanvas($('#viewport'), world, $('#map'), $('#lines'))
 const COLS = 4, GAP_X = 340, GAP_Y = 500
 // CLASSES mirrors the API field classes; "all" shows the whole list.
 const CLASSES = [['all', 'Alle'], ['noun', 'Nomen'], ['verb', 'Verben'], ['adj', 'Adjektive'], ['other', 'Sonstige']]
@@ -30,19 +30,6 @@ const createWindow = data => {
   return { data, pos, groups, el, body: el.querySelector('.win-body'), count: el.querySelector('.win-count') }
 }
 
-// sharedLinks counts words two vowels share (Haus: a and u) and returns { a, b, n } for the canvas.
-const sharedLinks = wins => {
-  const sets = wins.map(w => new Set(w.data.words.map(s => s.toLowerCase())))
-  const links = []
-  for (let i = 0; i < wins.length; i++)
-    for (let j = i + 1; j < wins.length; j++) {
-      let n = 0
-      for (const s of sets[i]) if (sets[j].has(s)) n++
-      if (n) links.push({ a: wins[i].el, b: wins[j].el, n })
-    }
-  return links
-}
-
 const renderWindows = wins => {
   const q = input.value.trim()
   for (const win of wins) {
@@ -56,14 +43,397 @@ const renderWindows = wins => {
   }
 }
 
+// --- Dashboard (tab Status) ---
+// Set up before the word lists load, so it works even when they fail.
+const VIEW_STORE = 'einsilber-view', VIEWS = ['status', 'canvas']
+const POLL_MS = 5000, HISTORY = 60, RECENT_ROWS = 10, MB = 1048576
+const MODULE = 'github.com/LYKOS68/werkstatt'
+
+// flow turns task times into a cumulative flow diagram: at FLOW_POINTS moments from the first task until
+// now, how many tasks were done, in progress or still in the backlog. cycle is the mean time from start to done.
+const FLOW_POINTS = 24
+const flow = tasks => {
+  const at = iso => (iso ? Date.parse(iso) : Infinity)
+  const ts = tasks.map(t => ({ c: at(t.created_at), s: at(t.started_at), d: at(t.done_at) })).filter(t => t.c < Infinity)
+  const out = { times: [], done: [], in_progress: [], backlog: [], cycleMs: 0, cycleN: 0 }
+  if (!ts.length) return out
+  const end = Date.now(), first = Math.min(...ts.map(t => t.c)), span = Math.max(end - first, 60000)
+  for (let i = 0; i < FLOW_POINTS; i++) {
+    const t = first + (span * i) / (FLOW_POINTS - 1)
+    let d = 0, p = 0, b = 0
+    for (const x of ts) {
+      if (x.c > t) continue
+      if (x.d <= t) d++
+      else if (x.s <= t) p++
+      else b++
+    }
+    out.times.push(t); out.done.push(d); out.in_progress.push(p); out.backlog.push(b)
+  }
+  const finished = ts.filter(t => t.d < Infinity && t.s < Infinity)
+  out.cycleN = finished.length
+  out.cycleMs = finished.length ? finished.reduce((sum, t) => sum + (t.d - t.s), 0) / finished.length : 0
+  return out
+}
+
+// createStore polls health and the three tables in parallel and normalizes them into one flat, frozen
+// state. The UI only reads it, so a poll can never change what a frame is drawing. The next poll starts
+// only after the last one finished, so a slow phone never stacks requests; it only runs while the status
+// tab is visible. history keeps the last HISTORY heap samples (5 min).
+const createStore = () => {
+  const subs = new Set(), history = []
+  let state = null, timer = 0, active = false, inFlight = false
+  const normalize = (h, items, songs, tasks) => {
+    history.push(h.runtime.heap_bytes / MB)
+    if (history.length > HISTORY) history.shift()
+    return Object.freeze({
+      error: '', uptime: h.runtime.uptime_s, goroutines: h.runtime.goroutines, heapMB: h.runtime.heap_bytes / MB,
+      errors: h.errors, coverage: h.coverage, recent: h.runtime.recent, history: history.slice(), flow: flow(tasks),
+      counts: { inventory: items.length, lyrics: songs.length, tasks: tasks.length },
+    })
+  }
+  const tick = async () => {
+    inFlight = true
+    try {
+      const [h, items, songs, tasks] = await Promise.all([getHealth(), inventory.list(), lyrics.list(), taskApi.list()])
+      state = normalize(h, items, songs, tasks)
+    } catch (err) {
+      // Keep the last good numbers on screen and only add the error line.
+      state = Object.freeze({ ...(state ?? {}), error: err.message })
+    }
+    inFlight = false
+    subs.forEach(fn => fn(state))
+    if (active) timer = setTimeout(() => { timer = 0; tick() }, POLL_MS)
+  }
+  return {
+    subscribe: fn => { subs.add(fn); if (state) fn(state) },
+    start: () => { active = true; if (!inFlight && !timer) tick() },
+    stop: () => { active = false; clearTimeout(timer); timer = 0 },
+  }
+}
+
+// niceMax rounds up to 1, 2 or 5 times a power of ten, so grid labels stay readable.
+const niceMax = v => {
+  if (v <= 0) return 1
+  const p = 10 ** Math.floor(Math.log10(v)), f = v / p
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p
+}
+const fmtNum = v => (Math.abs(v) < 10 && v % 1 ? v.toFixed(1) : String(Math.round(v)))
+
+// fitText shortens a label with … until it fits width, so long package names never overlap.
+const fitText = (ctx, text, width) => {
+  if (ctx.measureText(text).width <= width) return text
+  let t = text
+  while (t.length > 1 && ctx.measureText(t + '…').width > width) t = t.slice(1)
+  return '…' + t
+}
+
+// smoothTo adds a monotone cubic curve through pts (Fritsch–Carlson): smooth like a spline, but it never
+// swings above or below the measured points, so a peak in the chart is a real peak.
+const smoothTo = (ctx, pts) => {
+  const n = pts.length
+  if (n < 3) { for (const [x, y] of pts.slice(1)) ctx.lineTo(x, y); return }
+  const d = [], m = []
+  for (let i = 0; i < n - 1; i++) d.push((pts[i + 1][1] - pts[i][1]) / (pts[i + 1][0] - pts[i][0]))
+  m[0] = d[0]
+  m[n - 1] = d[n - 2]
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) { m[i] = m[i + 1] = 0; continue }
+    const a = m[i] / d[i], b = m[i + 1] / d[i], r = a * a + b * b
+    if (r > 9) { const t = 3 / Math.sqrt(r); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i] }
+  }
+  for (let i = 0; i < n - 1; i++) {
+    const [x0, y0] = pts[i], [x1, y1] = pts[i + 1], h = (x1 - x0) / 3
+    ctx.bezierCurveTo(x0 + h, y0 + m[i] * h, x1 - h, y1 - m[i + 1] * h, x1, y1)
+  }
+}
+
+// drawChart draws one chart sized to the canvas. Offsets and scale come from the CSS size times
+// devicePixelRatio, so it stays sharp on phones and follows the card width.
+// spec: { type: 'stack' | 'line' | 'flow', labels: string[], series: [{ color, values }], max?, unit?, notes? }
+//   stack: one bar per label, series stacked bottom to top; color may be one token per bar.
+//   line:  series[0] as a smooth line with a light fill, last value annotated.
+//   flow:  series stacked as areas bottom to top (cumulative flow diagram), totals annotated at the end.
+const drawChart = (cv, spec) => {
+  const w = cv.clientWidth, h = cv.clientHeight, dpr = devicePixelRatio || 1
+  if (!w || !h) return
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr)
+    cv.height = Math.round(h * dpr)
+  }
+  const ctx = cv.getContext('2d'), css = getComputedStyle(document.documentElement)
+  const color = name => css.getPropertyValue(name).trim()
+  const paint = (c, i) => color(Array.isArray(c) ? c[i] : c)
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.clearRect(0, 0, w, h)
+  const { labels = [], series, unit = '' } = spec, n = labels.length
+  const pad = { l: 38, r: spec.type === 'flow' ? 30 : 12, t: 18, b: 24 }, pw = w - pad.l - pad.r, ph = h - pad.t - pad.b
+  const tops = labels.map((_, i) => (spec.type === 'line' ? series[0].values[i] : series.reduce((sum, se) => sum + se.values[i], 0)))
+  // The grid step is rounded, not the top, so all four axis labels are round numbers (0, 1, 2, 3, 4).
+  const max = spec.max ?? niceMax(Math.max(0, ...tops) / 4) * 4
+  const y = v => pad.t + ph - Math.min(1, Math.max(0, v / max)) * ph
+  const base = pad.t + ph
+  ctx.font = '11px system-ui, sans-serif'
+  ctx.lineWidth = 1
+
+  // Grid: 4 steps with value labels on the left axis.
+  ctx.strokeStyle = color('--line')
+  ctx.fillStyle = color('--muted')
+  ctx.textAlign = 'right'
+  ctx.textBaseline = 'middle'
+  for (let i = 0; i <= 4; i++) {
+    const v = (max * i) / 4, gy = Math.round(y(v)) + 0.5
+    ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(pad.l + pw, gy); ctx.stroke()
+    ctx.fillText(fmtNum(v), pad.l - 6, gy)
+  }
+  ctx.textAlign = 'center'
+  if (!n) {
+    ctx.fillText('noch keine Daten', pad.l + pw / 2, pad.t + ph / 2)
+    return
+  }
+
+  if (spec.type === 'stack') {
+    const slot = pw / n, bw = Math.max(4, Math.min(56, slot * 0.6))
+    labels.forEach((label, i) => {
+      const x = pad.l + slot * i + (slot - bw) / 2
+      let sum = 0
+      for (const se of series) {
+        const v = se.values[i]
+        if (v > 0) {
+          ctx.fillStyle = paint(se.color, i)
+          ctx.fillRect(x, y(sum + v), bw, y(sum) - y(sum + v))
+        }
+        sum += v
+      }
+      // Annotation above the stack: a note per bar, or its total.
+      ctx.fillStyle = color('--fg')
+      ctx.textBaseline = 'bottom'
+      ctx.fillText(spec.notes?.[i] ?? fmtNum(tops[i]) + unit, x + bw / 2, y(tops[i]) - 3)
+      ctx.fillStyle = color('--muted')
+      ctx.textBaseline = 'top'
+      ctx.fillText(fitText(ctx, label, slot - 4), pad.l + slot * i + slot / 2, base + 6)
+    })
+    return
+  }
+
+  const x = i => pad.l + (n === 1 ? pw / 2 : (pw * i) / (n - 1))
+  const xLabels = () => {
+    ctx.fillStyle = color('--muted')
+    ctx.textBaseline = 'top'
+    ctx.textAlign = 'left'
+    ctx.fillText(labels[0], pad.l, base + 6)
+    ctx.textAlign = 'right'
+    ctx.fillText(labels[n - 1], pad.l + pw, base + 6)
+  }
+
+  if (spec.type === 'flow') {
+    // Each band lies on the one below; drawn as straight segments, since counts change in steps.
+    let lower = labels.map(() => 0)
+    for (const se of series) {
+      const upper = lower.map((v, i) => v + se.values[i])
+      ctx.beginPath()
+      upper.forEach((v, i) => (i ? ctx.lineTo(x(i), y(v)) : ctx.moveTo(x(i), y(v))))
+      for (let i = n - 1; i >= 0; i--) ctx.lineTo(x(i), y(lower[i]))
+      ctx.closePath()
+      ctx.fillStyle = color(se.color)
+      ctx.fill()
+      // Annotation: current count of this band at the right edge, if the band is tall enough to hold it.
+      const now = se.values[n - 1], mid = (y(upper[n - 1]) + y(lower[n - 1])) / 2
+      if (now && y(lower[n - 1]) - y(upper[n - 1]) >= 11) {
+        ctx.fillStyle = color('--fg')
+        ctx.textAlign = 'left'
+        ctx.textBaseline = 'middle'
+        ctx.fillText(String(now), pad.l + pw + 5, mid)
+      }
+      lower = upper
+    }
+    xLabels()
+    return
+  }
+
+  // Line: smooth curve with a light fill below; the last point marked and annotated.
+  const values = series[0].values, pts = values.map((v, i) => [x(i), y(v)]), c = color(series[0].color)
+  ctx.beginPath()
+  ctx.moveTo(...pts[0])
+  smoothTo(ctx, pts)
+  ctx.lineTo(x(n - 1), base)
+  ctx.lineTo(x(0), base)
+  ctx.closePath()
+  ctx.globalAlpha = 0.12
+  ctx.fillStyle = c
+  ctx.fill()
+  ctx.globalAlpha = 1
+  ctx.beginPath()
+  ctx.moveTo(...pts[0])
+  smoothTo(ctx, pts)
+  ctx.strokeStyle = c
+  ctx.lineWidth = 2
+  ctx.lineJoin = 'round'
+  ctx.stroke()
+  const [lx, ly] = pts[n - 1]
+  ctx.fillStyle = c
+  ctx.beginPath(); ctx.arc(lx, ly, 3.5, 0, Math.PI * 2); ctx.fill()
+  ctx.fillStyle = color('--fg')
+  ctx.textAlign = 'right'
+  ctx.textBaseline = 'bottom'
+  ctx.fillText(fmtNum(values[n - 1]) + unit, lx - 4, ly - 4)
+  xLabels()
+}
+
+// updateRows syncs a tbody with rows [{ key, cells, fail? }]: rows are reused by key and a cell is only
+// written when its text changed, so polling never rebuilds the table.
+const updateRows = (tbody, rows) => {
+  const old = new Map([...tbody.rows].map(tr => [tr.dataset.key, tr]))
+  rows.forEach(({ key, cells, fail = [] }, i) => {
+    let tr = old.get(key)
+    old.delete(key)
+    if (!tr) {
+      tr = document.createElement('tr')
+      tr.dataset.key = key
+      for (const _ of cells) tr.insertCell()
+    }
+    cells.forEach((c, j) => {
+      const td = tr.cells[j], text = String(c)
+      if (td.textContent !== text) td.textContent = text
+      td.classList.toggle('fail', fail.includes(j))
+    })
+    if (tbody.rows[i] !== tr) tbody.insertBefore(tr, tbody.rows[i] ?? null)
+  })
+  for (const tr of old.values()) tr.remove()
+}
+
+const shortPkg = name => name === MODULE ? 'werkstatt' : name.replace(MODULE + '/', '').replace(/^.*\//, '')
+const fmtUptime = s => s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor(s / 60) % 60} min`
+const fmtTime = iso => iso ? new Date(iso).toLocaleTimeString('de-DE') : ''
+const fmtDuration = ms => ms < 86400000 ? fmtUptime(Math.round(ms / 1000)) : `${(ms / 86400000).toFixed(1)} Tage`
+// fmtMoment labels the time axis: clock time within a day, date beyond.
+const fmtMoment = (t, span) => new Date(t).toLocaleString('de-DE', span > 86400000 ? { day: '2-digit', month: '2-digit' } : { hour: '2-digit', minute: '2-digit' })
+
+// createDashboard renders the frozen store state. Its own view state (last data per chart, pending frame)
+// stays in here and never in the store: each chart keeps the JSON of its last spec and redraws only when
+// that changed, or when its size or the color scheme changed (dirty). One frame per update.
+const createDashboard = root => {
+  const charts = Object.fromEntries([...root.querySelectorAll('canvas[data-chart]')].map(c => [c.dataset.chart, { el: c, last: '' }]))
+  const tiles = Object.fromEntries([...root.querySelectorAll('[data-k]')].map(el => [el.dataset.k, el]))
+  const tables = Object.fromEntries([...root.querySelectorAll('tbody[data-table]')].map(el => [el.dataset.table, el]))
+  const errLine = root.querySelector('#dash-error')
+  let state = null, frame = 0
+
+  const setText = (k, text) => { if (tiles[k] && tiles[k].textContent !== text) tiles[k].textContent = text }
+  const chart = (name, spec) => {
+    const c = charts[name], key = JSON.stringify(spec)
+    if (key === c.last) return
+    c.last = key
+    drawChart(c.el, spec)
+  }
+
+  const render = () => {
+    frame = 0
+    const s = state
+    if (!s) return
+    errLine.hidden = !s.error
+    errLine.textContent = s.error ? `API nicht erreichbar: ${s.error}` : ''
+    if (!s.counts) return
+    setText('uptime', fmtUptime(s.uptime))
+    setText('goroutines', String(s.goroutines))
+    setText('heap', `${s.heapMB.toFixed(1)} MB`)
+    setText('errors', `${s.errors.total} (${s.errors.web} · ${s.errors.agent})`)
+    setText('counts', `${s.counts.inventory} · ${s.counts.lyrics} · ${s.counts.tasks}`)
+
+    // Coverage: covered and uncovered share stacked to 100 %, one bar per package.
+    const pkgs = s.coverage.packages
+    setText('covtime', s.coverage.time
+      ? `Stand ${new Date(s.coverage.time).toLocaleString('de-DE')} · neu messen: go run . coverage`
+      : 'Noch nicht gemessen: go run . coverage')
+    chart('coverage', {
+      type: 'stack', max: 100, labels: pkgs.map(p => shortPkg(p.name)),
+      series: [
+        { color: pkgs.map(p => (p.failed || !p.ok ? '--accent' : '--verb')), values: pkgs.map(p => (p.has_tests ? p.coverage : 0)) },
+        { color: '--other', values: pkgs.map(p => (p.has_tests ? 100 - p.coverage : 0)) },
+      ],
+      notes: pkgs.map(p => (p.has_tests ? `${fmtNum(p.coverage)}%` : 'keine Tests')),
+    })
+
+    const span = s.history.length > 1 ? '−' + fmtUptime(((s.history.length - 1) * POLL_MS) / 1000) : ''
+    chart('heap', { type: 'line', unit: ' MB', labels: s.history.map((_, i) => (i ? 'jetzt' : span)), series: [{ color: '--accent', values: s.history }] })
+
+    // Kanban: cumulative flow, done at the bottom, then in progress, backlog on top.
+    const f = s.flow, fspan = f.times.length ? f.times.at(-1) - f.times[0] : 0
+    chart('flow', {
+      type: 'flow', max: niceMax(Math.max(4, s.counts.tasks) / 4) * 4,
+      labels: f.times.map(t => fmtMoment(t, fspan)),
+      series: [{ color: '--verb', values: f.done }, { color: '--adj', values: f.in_progress }, { color: '--other', values: f.backlog }],
+    })
+    setText('cycle', f.cycleN
+      ? `Ø Durchlaufzeit (In Arbeit → Fertig): ${fmtDuration(f.cycleMs)} · ${f.cycleN} ${f.cycleN === 1 ? 'Aufgabe' : 'Aufgaben'}`
+      : 'Ø Durchlaufzeit: noch keine fertige Aufgabe')
+
+    updateRows(tables.tests, pkgs.map(p => ({
+      key: p.name, fail: p.failed ? [2] : [],
+      cells: [shortPkg(p.name), p.passed, p.failed, p.has_tests ? `${p.coverage.toFixed(1)} %` : 'keine Tests'],
+    })))
+    updateRows(tables.recent, s.recent.slice(-RECENT_ROWS).reverse().map(e => ({
+      key: `${e.time}|${e.what}|${e.result}|${e.ms}`, fail: Number(e.result) >= 500 ? [2] : [],
+      cells: [fmtTime(e.time), e.what, e.result, e.ms],
+    })))
+  }
+  const schedule = () => { frame ||= requestAnimationFrame(render) }
+  const dirty = () => { for (const c of Object.values(charts)) c.last = ''; schedule() }
+  // Card width changes (rotation, window resize) and dark mode need a redraw although the data is the same.
+  new ResizeObserver(dirty).observe(root)
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', dirty)
+  return { update: s => { state = s; schedule() }, dirty }
+}
+
+const dash = $('#dash'), tabs = $('#tabs'), bar = $('.bar')
+// The toolbar wraps to two rows on phones; the dashboard starts below its real bottom edge.
+new ResizeObserver(() => document.documentElement.style.setProperty('--bar-bottom', `${bar.getBoundingClientRect().bottom + 12}px`)).observe(bar)
+const store = createStore(), dashboard = createDashboard(dash)
+store.subscribe(dashboard.update)
+
+// setView switches tabs with CSS only: the canvas keeps its layout, zoom and pan while hidden.
+// Polling runs only on the visible status tab, which saves battery on the phone.
+const setView = view => {
+  document.body.dataset.view = view
+  dash.hidden = view !== 'status'
+  for (const b of tabs.children) b.setAttribute('aria-selected', b.dataset.view === view)
+  if (view === 'status' && !document.hidden) { store.start(); dashboard.dirty() } else store.stop()
+  try { localStorage.setItem(VIEW_STORE, view) } catch {}
+}
+let startView = 'status'
+try { const v = localStorage.getItem(VIEW_STORE); if (VIEWS.includes(v)) startView = v } catch {}
+// onTabClick: delegated on #tabs.
+tabs.addEventListener('click', e => { const b = e.target.closest('button[data-view]'); if (b) setView(b.dataset.view) })
+document.addEventListener('visibilitychange', () => setView(document.body.dataset.view))
+setView(startView)
+
+// createLayoutSync sends one PUT at a time; a newer layout replaces a waiting one, so the server always ends on the last drop.
+const createLayoutSync = onError => {
+  let busy = false, next = null
+  return async layout => {
+    next = layout
+    if (busy) return
+    busy = true
+    while (next) {
+      const body = next
+      next = null
+      try { await putLayout(body) } catch (err) { onError(err) }
+    }
+    busy = false
+  }
+}
+
 try {
-  const wins = (await getAll()).map(createWindow)
+  // A missing layout is no reason to block the words: windows then start on the grid.
+  const [all, layout] = await Promise.all([getAll(), getLayout().catch(() => null)])
+  canvas.setLayout(layout)
+  canvas.onLayout(createLayoutSync(err => { statusLine.textContent = `Layout nicht gespeichert: ${err.message}` }))
+  const wins = all.map(createWindow)
   const frag = document.createDocumentFragment()
   wins.forEach(w => frag.append(w.el))
   world.append(frag)
   wins.forEach((w, i) => canvas.add(w.el, (i % COLS) * GAP_X, Math.floor(i / COLS) * GAP_Y))
   renderWindows(wins)
-  canvas.setLinks(sharedLinks(wins))
   canvas.fit()
   statusLine.textContent = 'Ziehen = verschieben · Rad oder zwei Finger = Zoomen · Anker ziehen = Kante · belegter Anker = weiterer Anschluss'
 
@@ -119,6 +489,26 @@ try {
   $('#jump').addEventListener('click', e => {
     const win = wins.find(w => w.data.id === e.target.dataset.id)
     if (win) canvas.focus(win.el)
+  })
+  // Window bar: one toggle per window; pressed = open. Opening also focuses the window.
+  const winBar = $('#wins')
+  winBar.append(...wins.map(w => {
+    const b = document.createElement('button')
+    b.textContent = w.data.vowel
+    b.dataset.id = w.data.id
+    b.setAttribute('aria-pressed', 'true')
+    b.title = 'Fenster schließen'
+    return b
+  }))
+  // onWinBarClick: delegated on #wins.
+  winBar.addEventListener('click', e => {
+    const b = e.target.closest('button[data-id]'), win = b && wins.find(w => w.data.id === b.dataset.id)
+    if (!win) return
+    const open = b.getAttribute('aria-pressed') !== 'true'
+    canvas.setClosed(win.el, !open)
+    b.setAttribute('aria-pressed', open)
+    b.title = open ? 'Fenster schließen' : 'Fenster öffnen'
+    if (open) canvas.focus(win.el)
   })
   const zoom = { in: () => canvas.zoomBy(1.25), out: () => canvas.zoomBy(0.8), fit: () => canvas.fit() }
   // onZoomClick: delegated on .zoom.

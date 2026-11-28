@@ -68,13 +68,35 @@ Felder wie in den Structs; `address` ist eine Zahl 0–63 (`Addr`), `status` ist
 ```json
 { "id": 1, "word": "Licht", "syllable_count": 1, "category": "noun", "address": 42 }
 { "id": 1, "title": "Fluch", "content": "…", "inventory_item_ids": [1], "address": 0 }
-{ "id": 1, "title": "Hook", "status": "backlog", "lyric_project_id": 1 }
+{ "id": 1, "title": "Hook", "status": "done", "lyric_project_id": 1,
+  "created_at": "2026-11-28T10:00:00Z", "started_at": "2026-11-28T12:00:00Z", "done_at": "2026-11-28T14:00:00Z" }
 ```
 
 - Request-Body (POST, PUT) = derselbe Datensatz; `id` im Body wird ignoriert, unbekannte Felder → 400.
 - `inventory_item_ids` ist nie `null`.
+- `created_at`, `started_at`, `done_at` (RFC 3339, `""` = nicht erreicht) setzt nur der Server (`stampTask`) beim Statuswechsel; Werte im Request werden ignoriert. Zurück nach `backlog` leert `started_at` und `done_at`, zurück nach `in_progress` leert `done_at`.
 - Datei in `data/`: `{ "next_id": 2, "records": [ … ] }`.
 - 204 hat keinen Body und ist die einzige Erfolgsantwort ohne JSON.
+
+### `health` (`GET /api/health`)
+
+```json
+{ "runtime": { "uptime_s": 47, "goroutines": 5, "heap_bytes": 1572864, "recent": [ { "time": "…", "what": "GET /api/words", "result": "200", "ms": 25 } ] },
+  "errors": { "total": 2, "web": 1, "agent": 1, "last": "…" },
+  "coverage": { "time": "…", "packages": [ { "name": "github.com/LYKOS68/werkstatt", "has_tests": true, "ok": true, "passed": 13, "failed": 0, "coverage": 46.8 } ] } }
+```
+
+- `coverage.time` ist `""` und `packages` ist `[]`, solange `go run . coverage` nie lief.
+
+### `Layout` (`GET|PUT /api/layout`)
+
+```json
+{ "pos": { "a": [0, 0], "e": [100.5, 0] }, "groups": [["a", "e"]] }
+```
+
+- Request-Body (PUT) = dieselbe Form; unbekannte Felder → 400.
+- `pos` ist nie `null`, `groups` ist nie `null`; jede Gruppe hat ≥ 2 Fenster mit Eintrag in `pos`, jedes Fenster steht in höchstens einer Gruppe, sonst 400.
+- Gruppen kommen sortiert zurück (in sich und nach erstem Fenster). Datei: `data/layout.json`, gleiche Form.
 
 ### Wortarten-Datei `docs/word_classes.json`
 
