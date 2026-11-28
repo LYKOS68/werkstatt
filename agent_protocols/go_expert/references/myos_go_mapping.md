@@ -90,7 +90,7 @@ Die gelieferten MyOS-Dateien enthalten **keine Python-Dateien**. Das Makefile re
 | Profiling | `_FRAME_PROFILER_AUDIT` sammelt Total/Average/Max/Last-Zeiten, Zähler und Prozentwerte | Go-Timer/Histogramme oder strukturierte Duration-Felder; EWMA nur bei konkretem Bedarf |
 | EWMA | `(old*7 + sample)/8` für laufende Durchschnittswerte | optional geglättete Laufzeitindikatoren; Rohwerte und Maxima nicht verlieren |
 | HUD/Log-Darstellung | getrennte Formatierer `_FrameProfilerFormatHud` und `_FrameProfilerFormatLog` | internes Telemetriemodell getrennt von Ausgabeformaten; JSON-Log und Markdown-Bericht aus gleichen Daten |
-| Dokumentationsautomation | In der ZIP wurde kein Markdown-Generator-Python-Skript gefunden | Neue Go- oder CI-Pipeline aus Repo-eigenen Quellen aufbauen; nicht behaupten, dieses Muster aus nicht enthaltenen Skripten extrahiert zu haben |
+| Dokumentationsautomation | In der ZIP wurde kein Markdown-Generator-Python-Skript gefunden | Markdown-Summary aus dem lokalen Pipeline-Run wird als eigener Bericht erzeugt; CI schreibt zusätzlich GitHub Step Summary aus Build-Metadaten; nicht behaupten, dieses Muster aus nicht enthaltenen Skripten extrahiert zu haben |
 
 ### Pipeline-Ziel für Werkstatt
 
@@ -98,7 +98,7 @@ Die gelieferten MyOS-Dateien enthalten **keine Python-Dateien**. Das Makefile re
 2. **Build:** `gofmt`, `go vet ./...`, `go test ./...`, `go build ./...` in fester Reihenfolge.
 3. **Erweiterte Gates:** `go test -race ./...` sowie optionale Benchmark-/Coverage-Jobs getrennt schalten.
 4. **Build-Metadaten:** einen Build-Info-Wert zur Compile-Zeit setzen und als CI-Artefakt/Release-Metadatum speichern.
-5. **Log-Schema:** eine Zeile pro Ereignis, vorzugsweise JSON; Pflichtfelder `time`, `level`, `run_id`, `component`, `event`, `message`; Fehler zusätzlich mit `error`.
+5. **Log-Schema:** eine Zeile pro Ereignis, als maschinenlesbares JSONL im Go-Logger; der lokale Shell-Runner schreibt bewusst dependency-freie Key-Value-Zeilen; Pflichtfelder `time`, `level`, `run_id`, `component`, `event`, `message`; Fehler zusätzlich mit `error`.
 6. **Run-Summary:** Build-ID, Commit, Dauer pro Schritt, Ergebnis, Testanzahl und Artefaktpfade aggregieren.
 7. **Markdown-Bericht:** aus derselben maschinenlesbaren Run-Summary generieren; keine zweite unabhängige Datenquelle.
 8. **Archivierung:** CI-Artefakte nach Run-ID ablegen; keine dauerhafte Abhängigkeit von einem überschreibbaren `latest`-Log.
@@ -109,3 +109,12 @@ Die gelieferten MyOS-Dateien enthalten **keine Python-Dateien**. Das Makefile re
 - Nur tatsächlich vorhandene Dateien lesen.
 - In Makefile-Befehle referenzierte, aber fehlende Skripte als **nicht enthalten** markieren.
 - Daten-/Produktdateien aus MyOS nicht kopieren; nur Build-Verträge, Log-Schema-Prinzipien, Messmethoden und Dokumentationsmechaniken abstrakt nachbilden.
+
+### Umgesetzte Werkstatt-Dateien
+
+- `agent_protocols/go_expert/capabilities/myos_patterns.go`: `Dispatcher`, `EventRing`, `SnapshotCell`, `SnapshotStore`, `Point`, `Rect`, `BuildInfo`, `Logger`, `LogRecord`, `JSONLogger`.
+- `agent_protocols/go_expert/capabilities/myos_patterns_test.go`: Dispatch-Fehler, Ring-Wrap-around, parallele Snapshot-Updates, halboffene Geometrie, Clamp und JSON-Logrecord.
+- `scripts/pipeline.sh`: lokale Modi `--quick`, `--full`, `--build-only`; protokolliert Lauf, Prüfschritte, Zeiten und Markdown-Zusammenfassung.
+- `.github/workflows/go-ci.yml`: PR-/Push-/manueller Workflow mit gofmt, vet, Race-Tests, Build und GitHub Step Summary.
+
+Die Umsetzung ist additiv und wird nicht automatisch in die Agent-Bridge oder HTTP-Laufzeitpfade eingebunden.
