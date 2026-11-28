@@ -218,8 +218,8 @@ func handleAgentToken(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, agentToken{Token: t})
 }
 
-// newMux builds all routes; split from serve so tests run the real router without port 8000.
-func newMux() *http.ServeMux {
+// newMux builds all routes, wrapped in withErrorLog; split from serve so tests run the real router without port 8000.
+func newMux() http.Handler {
 	mux := http.NewServeMux()
 	// "/" without method: "GET /" would conflict with the method-less "/api/" fallback.
 	// no-cache makes browsers revalidate web/ on every load, so an edited app.js is never served stale.
@@ -249,7 +249,7 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("PUT /api/tasks/{id}", handleUpdate(tasks))
 	mux.HandleFunc("DELETE /api/tasks/{id}", handleDelete(tasks))
 	mux.HandleFunc("/api/", handleAPIFallback)
-	return mux
+	return withErrorLog(mux)
 }
 
 // serve exposes web/ and the REST API on localhost:8000.
