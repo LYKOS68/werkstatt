@@ -227,3 +227,71 @@ func (r Rect) Clamp(bounds Rect) (Rect, bool) {
 	}
 	return r, true
 }
+
+
+// BuildInfo is the reproducible metadata attached to one build or pipeline run.
+type BuildInfo struct {
+	Version string
+	Commit  string
+	Go      string
+	BuiltAt string
+}
+
+// Logger is the minimal structured logging contract used by pipeline components.
+type Logger interface {
+	Log(level, component, event, message string, fields map[string]any)
+}
+
+// LogRecord is one structured event. Field names are stable machine-readable keys.
+type LogRecord struct {
+	Time      string         `json:"time"`
+	Level     string         `json:"level"`
+	RunID     string         `json:"run_id"`
+	Component string         `json:"component"`
+	Event     string         `json:"event"`
+	Message   string         `json:"message"`
+	Fields    map[string]any `json:"fields,omitempty"`
+}
+
+// JSONLogger writes one JSON record per line to a concurrency-safe writer.
+type JSONLogger struct {
+	mu sync.Mutex
+	w  interface{ Write([]byte) (int, error) }
+}
+
+// NewJSONLogger creates a JSON-lines logger. The writer is typically os.Stdout or a file.
+func NewJSONLogger(w interface{ Write([]byte) (int, error) }) *JSONLogger {
+	if w == nil {
+		panic("logger writer must not be nil")
+	}
+	return &JSONLogger{w: w}
+}
+
+// Log serializes each event into one JSON line; write errors are intentionally returned by LogErr.
+func (l *JSONLogger) Log(level, component, event, message string, fields map[string]any) {
+	_ = l.LogErr(level, component, event, message, fields)
+}
+
+// LogErr writes one event and returns encoding or writer failures.
+func (l *JSONLogger) LogErr(level, component, event, message string, fields map[string]any) error {
+	if l == nil || l.w == nil {
+		return errors.New("logger is not initialized")
+	}
+	record := LogRecord{
+		Time: time.Now().UTC().Format(time.RFC3339Nano),
+		Level: level,
+		Component: component,
+		Event: event,
+		Message: message,
+		Fields: fields,
+	}
+	data, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	data = append(data, '\\n')
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, err = l.w.Write(data)
+	return err
+}
