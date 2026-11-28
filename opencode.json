@@ -8,6 +8,7 @@
     "agent_protocols/go_expert/capabilities/sorting_algorithm.go",
     "agent_protocols/go_expert/references/architecture_standards.md",
     "agent_protocols/go_expert/references/frontend_standards.md",
+    "agent_protocols/go_expert/references/PROTOKOLL.md",
     "agent_protocols/architecture_manifest.md"
   ]
 }

@@ -57,7 +57,8 @@ agent_protocols/
     ├── capabilities/json_serialization.md Payload-Formen, Regeln fürs Marshalling
     ├── capabilities/sorting_algorithm.go  deterministische Sortierung (wird von main.go importiert)
     ├── references/architecture_standards.md  Trennung HTTP ↔ Daten ↔ Generator
-    └── references/frontend_standards.md  Modulgrenzen, Performance und Interaktion in web/
+    ├── references/frontend_standards.md  Modulgrenzen, Performance und Interaktion in web/
+    └── references/PROTOKOLL.md            Benennungspflicht, fester Tech-Stack, REST-Regeln (Prime Directive geht vor)
 ```
 
 ### Zielstruktur (Module)
@@ -82,6 +83,7 @@ Ordner/Package entsteht erst mit echtem Code (Prime Directive §9.2), nie leer a
 | go_expert | 3 | `go_expert/capabilities/sorting_algorithm.go` | ja |
 | go_expert | 4 | `go_expert/references/architecture_standards.md` | ja |
 | go_expert | 5 | `go_expert/references/frontend_standards.md` | ja |
+| go_expert | 5b | `go_expert/references/PROTOKOLL.md` | ja |
 | go_expert | 6 | `architecture_manifest.md` | ja |
 | go_expert | 7 | `main.go`, `devagent/devagent.go`, `web/*.js` (Abgleich) | ja |
 
@@ -180,6 +182,7 @@ Entwicklungsbetrieb (3 Terminals):
 | 2026-11-28 | `AGENTS.md` Kernregel 4: Vorrang der Prime Directive bei Code-Arbeit |
 | 2026-11-28 | GitHub-`main` (Kanal-Dateien: `AGENTS.md`, `GEMINI.md`, `LOCK_CONTRACT.md`, `kanal.md`, `readme`, `pck/`) eingemischt, ohne gemeinsame Historie; nichts gelöscht |
 | 2026-11-28 | Branch `frontend` auf GitHub; `.gitignore` (Binary `werkstatt`); Agent-Token für `/agent` (`handshake`, `loadToken`, `web/api.js`); Zielstruktur der Module (§1) |
+| 2026-11-28 | `PROTOKOLL.md` aus dem Root nach `go_expert/references/` verschoben, Ladeschritt 5b; `manager.csv` im Root angelegt |
 | 2026-11-28 | Slot-System in `web/canvas.js`: Slot-Schlüssel mit optionalem Index, dynamische Anker pro Fensterseite, mehrere Kanten pro Seite; Ladelogik an `opencode.json` angeglichen |
 
 ## 6. Komponentenstatus

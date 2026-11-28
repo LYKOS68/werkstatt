@@ -28,14 +28,15 @@ Beim Start lädt der Agent **sequenziell**, in genau dieser Reihenfolge. Jeder S
 | 3 | `capabilities/sorting_algorithm.go` | Stellt `SortWords` und `SortJSON` bereit. Jede Vokalliste wird damit nach Unicode-Codepoint sortiert, bevor sie gespeichert wird. Gilt für die ganze Sitzung |
 | 4 | `references/architecture_standards.md` | Sichert die Trennung zwischen HTTP-Handlern und Datenebene ab |
 | 5 | `references/frontend_standards.md` | Modulgrenzen, Performance- und Interaktionsregeln für `web/` |
+| 5b | `references/PROTOKOLL.md` | Benennungspflicht, fester Tech-Stack, REST-Regeln; bei Widerspruch gilt die Prime Directive |
 | 6 | `../architecture_manifest.md` | Abhängigkeitsbaum, Ladelogik und Fachbegriffe des ganzen Systems |
 | 7 | `main.go`, `devagent/devagent.go`, `web/*.js` | Abgleich: Stimmt der Code mit den Schritten 1–6 überein? |
 
-**Bündel:** Die Schritte 0–6 (inkl. 1b) stehen in genau dieser Reihenfolge in `opencode.json` → `instructions` (einzige Quelle der Liste). opencode lädt sie nativ. Die Agent-Bridge übergibt denselben Inhalt an Claude Code und Antigravity. Steht das Bündel schon im Systemprompt, gelten die Schritte als geladen und werden nicht erneut gelesen.
+**Bündel:** Die Schritte 0–6 (inkl. 1b, 5b) stehen in genau dieser Reihenfolge in `opencode.json` → `instructions` (einzige Quelle der Liste). opencode lädt sie nativ. Die Agent-Bridge übergibt denselben Inhalt an Claude Code und Antigravity. Steht das Bündel schon im Systemprompt, gelten die Schritte als geladen und werden nicht erneut gelesen.
 
 Regeln dafür:
 
-- **Keine andere Reihenfolge, kein Überspringen.** Fehlt eine der Dateien aus Schritt 1–6 (inkl. 1b) oder ist sie nicht lesbar, bricht der Agent mit `INIT_FAILED` ab.
+- **Keine andere Reihenfolge, kein Überspringen.** Fehlt eine der Dateien aus Schritt 1–6 (inkl. 1b, 5b) oder ist sie nicht lesbar, bricht der Agent mit `INIT_FAILED` ab.
 - **Schritt 3 ist Pflicht für jede Vokalliste.** Der Agent schreibt keine `*_one_syllable.json`, ohne sie vorher durch `SortWords` zu schicken. Ein anderes Sortierverfahren gibt es nicht. Lässt sich das Modul nicht bauen, folgt `INIT_FAILED`.
 - Weitere Dateien in den drei Ordnern werden nach der Pflichtdatei des jeweiligen Ordners geladen, alphabetisch. Sie dürfen ergänzen, aber nichts aufheben.
 - Widerspricht eine geladene Datei dieser Prime Directive, gilt die Prime Directive → `DIRECTIVE_CONFLICT`.
