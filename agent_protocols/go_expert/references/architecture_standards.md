@@ -7,7 +7,7 @@ Ladeschritt 3. Hier wird festgelegt, wie HTTP-Handler und Datenmodell sauber get
 | Ebene | Aufgabe | Gehört dazu (heute in `main.go`) | Darf nutzen |
 |---|---|---|---|
 | **HTTP** | Anfrage annehmen, Eingabe prüfen, Antwort senden | `serve`, `handle*`, `writeJSON`, `writeError` | Datenebene, `net/http`, `encoding/json` |
-| **Daten** | Listen lesen, Vokale auflösen | `loadVowel`, `loadAll`, `readClasses`, `groupClasses`, `vowelByID`, Typen `vowelInfo`, `vowelData`, `wordClasses` | `os`, `encoding/json` |
+| **Daten** | Listen lesen, Vokale auflösen; Bestand verwalten | `loadVowel`, `loadAll`, `readClasses`, `groupClasses`, `vowelByID`, Typen `vowelInfo`, `vowelData`, `wordClasses`; in `store.go`: `table[T]`, `InventoryItem`, `LyricProject`, `KanbanTask` | `os`, `encoding/json`, `sync` |
 | **Generator** | Wörterbuch und Lyrics einlesen, Listen sortiert schreiben | `loadDictionary`, `markClass`, `classify`, `loadLists`, `scanText`, `add`, `nucleus`, `main` | `os`, `bufio`, `unicode`, `capabilities.SortWords` |
 
 | **Dev-Agent** | Chat-Befehle an CLIs weiterreichen | `devagent` (eigenes Package, eigener Prozess, Port 8001) | `os/exec`, `x/net/websocket`; keine Funktionen aus `main.go` |

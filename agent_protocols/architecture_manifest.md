@@ -17,6 +17,9 @@ Fremdabhängigkeiten (freigegeben, Prime Directive Regel 2):
 ```
 main.go                                   package main
 ├── Standardbibliothek: bufio, bytes, encoding/json, io/fs, net/http, os, path/filepath, strings, unicode
+├── store.go                                package main, Datenebene Bestand: InventoryItem, LyricProject, KanbanTask, table[T] (CRUD, filter, RWMutex, atomares Schreiben), KANON-Adresse aus LYKOS68/ZTI2
+│   ├── Standardbibliothek: encoding/json, errors, fmt, io/fs, os, path/filepath, slices, sync
+│   └── store_test.go                     go test: Address, CRUD, abgelehnte Schreibvorgänge, kaputte/handeditierte Datei, Temp-Dateien, Parallelität
 ├── agent_protocols/go_expert/capabilities   package capabilities
 │   └── sorting_algorithm.go
 │       └── Standardbibliothek: encoding/json, errors, sort, unicode/utf8
@@ -112,6 +115,7 @@ Entwicklungsbetrieb (3 Terminals):
 | `docs/word_classes.json` | Wortarten je Wort | lesen + schreiben | verboten |
 | `docs/lyrics/*.txt` | Textquellen des Generators | lesen | verboten |
 | `docs/*.md` | Entwürfe, Sammlungen | nur bei explizitem Ordner-Argument | verboten |
+| `data/inventory.json`, `data/lyrics.json`, `data/kanban.json` | Bestand (`{next_id, records}`), versioniert in git; `data/*.tmp` in `.gitignore` | lesen + schreiben (`store.go`, `storeDir`) | erlaubt |
 
 **Direktive `DOCS_READ_BLOCK`:**
 
@@ -162,6 +166,12 @@ Entwicklungsbetrieb (3 Terminals):
 | Eingabenbudget | Feste Zahl von Nutzer-Eingaben pro Sitzung mit festem Ergebnis je Eingabe (`session_guide.md`) |
 | Kurzschritt | Eine Zeile: Aktion → Prüfkriterium → Reaktion bei Fehlschlag |
 | Zustandsprüfung | Pflichtprüfung vor jeder Code-Generierung (`prime_directive.md` §9) |
+| Bestand | Die drei Tabellen in `data/`: InventoryItem (Wort), LyricProject (Text + `inventory_item_ids`), KanbanTask (Aufgabe + `lyric_project_id`) |
+| Kanban-Status | `backlog` (Standard), `in_progress`, `done` |
+| Atomares Schreiben | Temp-Datei im selben Ordner, `Sync`, `os.Rename` über die alte Datei; nie halb geschriebene Daten |
+| `next_id` | Zähler je Tabelle; gelöschte IDs werden nie neu vergeben |
+| KANON-Positionsmodell | Aus LYKOS68/ZTI2 `Main.go`, englisch: Layer `Object` (State, Transformation, Information, SyncPoint), `Operator` (Alpha identify, Bravo generate, Charlie validate, Delta integrate), `Zoom` (Position 0–3, Beschriftung offen) |
+| Address (`Addr`) | 1 Byte `Object<<4 \| Operator<<2 \| Zoom`, 0x00–0x3f; Feld `address` an InventoryItem und LyricProject; ordnet ein, die ID bleibt die Identität |
 
 ## 5. Änderungsprotokoll
 
@@ -182,6 +192,9 @@ Entwicklungsbetrieb (3 Terminals):
 | 2026-11-28 | `AGENTS.md` Kernregel 4: Vorrang der Prime Directive bei Code-Arbeit |
 | 2026-11-28 | GitHub-`main` (Kanal-Dateien: `AGENTS.md`, `GEMINI.md`, `LOCK_CONTRACT.md`, `kanal.md`, `readme`, `pck/`) eingemischt, ohne gemeinsame Historie; nichts gelöscht |
 | 2026-11-28 | Branch `frontend` auf GitHub; `.gitignore` (Binary `werkstatt`); Agent-Token für `/agent` (`handshake`, `loadToken`, `web/api.js`); Zielstruktur der Module (§1) |
+| 2026-11-28 | `store.go`: Datenebene Bestand (InventoryItem, LyricProject, KanbanTask), generische `table[T]` mit list/get/create/update/remove, Mutex, atomares Schreiben nach `data/`; noch keine Routen |
+| 2026-11-28 | `store.go`: `table.dir` (Tests im Temp-Ordner), `next_id` wird beim Laden gegen die höchste ID repariert, Edge Cases im Code dokumentiert; `store_test.go` mit 11 Tests |
+| 2026-11-28 | `store.go`: KANON-Positionsmodell aus LYKOS68/ZTI2 englisch übernommen (`Object`, `Operator`, `Zoom`, `Address`, `Addr`), Feld `address` an InventoryItem und LyricProject, `filter`, `sync.RWMutex` |
 | 2026-11-28 | `PROTOKOLL.md` aus dem Root nach `go_expert/references/` verschoben, Ladeschritt 5b; `manager.csv` im Root angelegt |
 | 2026-11-28 | Slot-System in `web/canvas.js`: Slot-Schlüssel mit optionalem Index, dynamische Anker pro Fensterseite, mehrere Kanten pro Seite; Ladelogik an `opencode.json` angeglichen |
 
@@ -198,4 +211,5 @@ Entwicklungsbetrieb (3 Terminals):
 | Chat-Panel (einklappen, maximieren, Größe) | `web/app.js`, `web/style.css` | fertig | Desktop + Touch, Zustand nach Reload |
 | Agent-Bridge | `devagent/devagent.go` | fertig | claude, opencode, agy; Origin-Sperre 403; Token: ohne/falsch 403, richtig 101 (curl); `/lies` + `docs/`-Sperre |
 | Live-Reload | `.air.toml`, Browser-Sync | fertig | Air-Neustart bei `*.go`, CSS-Injektion |
+| Bestand (Datenebene) | `store.go`, `store_test.go` | fertig, ohne Routen | `go test`: 11/11 pass; vorher Scratchpad-Lauf: CRUD, Statusprüfung, `next_id` nach Löschen, 50 parallele `create` → 51 eindeutige IDs; `Addr(State, Bravo, 0)` = 0x04, alle 64 Adressen hin und zurück, 0x40 abgelehnt |
 | Sitzungsfortsetzung | `devagent` | nur `claude` (`--session-id`/`--resume`) | – |

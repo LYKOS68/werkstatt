@@ -1,2 +1,5 @@
 # compiled binary (go build)
 /werkstatt
+
+# temp files of an interrupted atomic save (store.go)
+/data/*.tmp
