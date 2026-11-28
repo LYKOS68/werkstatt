@@ -286,6 +286,7 @@ func (l *JSONLogger) LogErr(level, component, event, message string, fields map[
 	}
 	record := LogRecord{
 		Time: time.Now().UTC().Format(time.RFC3339Nano),
+		RunID: l.runID,
 		Level: level,
 		Component: component,
 		Event: event,
