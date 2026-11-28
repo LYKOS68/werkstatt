@@ -6,3 +6,6 @@
 
 # error log, changes with every 5xx (api.go)
 /data/errors.jsonl
+
+# coverage report, rewritten by every go run . coverage
+/data/coverage.json

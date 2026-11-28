@@ -17,7 +17,7 @@ import (
 // TestAPI drives the real router over HTTP; the tables point to a temp dir, so data/ stays untouched.
 func TestAPI(t *testing.T) {
 	dir := t.TempDir()
-	for _, d := range []*string{&inventory.dir, &lyrics.dir, &tasks.dir} {
+	for _, d := range []*string{&inventory.dir, &lyrics.dir, &tasks.dir, &layout.dir} {
 		old := *d
 		*d = dir
 		t.Cleanup(func() { *d = old })
@@ -55,6 +55,15 @@ func TestAPI(t *testing.T) {
 		{"task delete", "DELETE", "/api/tasks/1", "", 204, ""},
 		{"unknown endpoint", "GET", "/api/nix", "", 404, "unknown endpoint"},
 		{"old route wrong method", "POST", "/api/vowels", "", 405, "method not allowed"},
+		{"layout empty", "GET", "/api/layout", "", 200, `{"pos":{},"groups":[]}`},
+		{"layout save sorts groups", "PUT", "/api/layout", `{"pos":{"u":[10,0],"a":[0,0],"e":[100.5,0]},"groups":[["e","a"]]}`, 200, `"groups":[["a","e"]]`},
+		{"layout reload", "GET", "/api/layout", "", 200, `"e":[100.5,0]`},
+		{"layout group of one", "PUT", "/api/layout", `{"pos":{"a":[0,0]},"groups":[["a"]]}`, 400, "fewer than 2"},
+		{"layout window in two groups", "PUT", "/api/layout", `{"pos":{"a":[0,0],"e":[1,0],"i":[2,0]},"groups":[["a","e"],["a","i"]]}`, 400, "more than one group"},
+		{"layout group without position", "PUT", "/api/layout", `{"pos":{"a":[0,0]},"groups":[["a","x"]]}`, 400, "no position"},
+		{"layout typo field", "PUT", "/api/layout", `{"poss":{}}`, 400, "not a valid layout"},
+		{"layout kept after bad put", "GET", "/api/layout", "", 200, `"groups":[["a","e"]]`},
+		{"layout wrong method", "POST", "/api/layout", "", 405, "method not allowed"},
 	}
 	for _, s := range steps {
 		req, _ := http.NewRequest(s.method, srv.URL+s.path, strings.NewReader(s.body))
@@ -151,5 +160,37 @@ func TestErrorLog(t *testing.T) {
 	if !p.Panic || p.Error != "boom" || p.Payload != `{"title":"x"}` || p.PayloadTruncated ||
 		!strings.Contains(strings.Join(p.Stack, "\n"), "TestErrorLog") {
 		t.Fatalf("panic entry = %+v", p)
+	}
+}
+
+// TestHealth: the dashboard payload is complete, and polling it does not fill the ring.
+func TestHealth(t *testing.T) {
+	oldLog := errlog.File
+	errlog.File = filepath.Join(t.TempDir(), "errors.jsonl")
+	t.Cleanup(func() { errlog.File = oldLog })
+	errlog.Append(errlog.Entry{Source: "agent", Error: "x"})
+	errlog.Append(errlog.Entry{Source: "web", Error: "y"})
+
+	srv := httptest.NewServer(newMux())
+	defer srv.Close()
+	before := len(recent.Events())
+	var h health
+	for range 5 {
+		res, err := http.Get(srv.URL + "/api/health")
+		if err != nil || res.StatusCode != 200 {
+			t.Fatalf("GET /api/health = %v, %v", res, err)
+		}
+		h = health{}
+		json.NewDecoder(res.Body).Decode(&h)
+		res.Body.Close()
+	}
+	if h.Errors.Total != 2 || h.Errors.Web != 1 || h.Errors.Agent != 1 || h.Errors.Last == "" {
+		t.Fatalf("errors = %+v", h.Errors)
+	}
+	if h.Runtime.Goroutines == 0 || h.Coverage.Packages == nil {
+		t.Fatalf("health = %+v", h)
+	}
+	if after := len(recent.Events()); after != before && after != 32 {
+		t.Fatalf("ring grew from %d to %d by polling health", before, after)
 	}
 }

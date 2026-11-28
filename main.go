@@ -4,11 +4,17 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/LYKOS68/werkstatt/agent_protocols/go_expert/capabilities"
@@ -248,6 +254,9 @@ func newMux() http.Handler {
 	mux.HandleFunc("POST /api/tasks", handleCreate(tasks, "/api/tasks"))
 	mux.HandleFunc("PUT /api/tasks/{id}", handleUpdate(tasks))
 	mux.HandleFunc("DELETE /api/tasks/{id}", handleDelete(tasks))
+	mux.HandleFunc("GET /api/health", handleHealth)
+	mux.HandleFunc("GET /api/layout", handleLayoutGet)
+	mux.HandleFunc("PUT /api/layout", handleLayoutPut)
 	mux.HandleFunc("/api/", handleAPIFallback)
 	return withErrorLog(mux)
 }
@@ -381,9 +390,64 @@ func scanText(path string) {
 	}
 }
 
+var coverageLine = regexp.MustCompile(`coverage: ([0-9.]+)% of statements`)
+
+// runCoverage runs every test with coverage and stores the result as data/coverage.json for the dashboard.
+// It is a separate command, since the web server must not run tests on its own.
+func runCoverage() error {
+	out, runErr := exec.Command("go", "test", "-count=1", "-cover", "-json", "./...").Output()
+	// A failing test exits non-zero but still prints the whole event stream, which is what we report.
+	if len(out) == 0 && runErr != nil {
+		return runErr
+	}
+	pkgs := map[string]*packageCoverage{}
+	for _, line := range bytes.Split(out, []byte("\n")) {
+		var ev struct{ Action, Package, Test, Output string }
+		if json.Unmarshal(line, &ev) != nil || ev.Package == "" {
+			continue
+		}
+		p := pkgs[ev.Package]
+		if p == nil {
+			p = &packageCoverage{Name: ev.Package}
+			pkgs[ev.Package] = p
+		}
+		switch {
+		case ev.Action == "output":
+			if m := coverageLine.FindStringSubmatch(ev.Output); m != nil {
+				p.Coverage, _ = strconv.ParseFloat(m[1], 64)
+			}
+		case ev.Test != "" && ev.Action == "pass":
+			p.Passed++
+			p.HasTests = true
+		case ev.Test != "" && ev.Action == "fail":
+			p.Failed++
+			p.HasTests = true
+		case ev.Test == "" && (ev.Action == "pass" || ev.Action == "skip"): // skip = no test files
+			p.OK = true
+		}
+	}
+	rep := coverageReport{Time: time.Now().Format(time.RFC3339), Packages: []packageCoverage{}}
+	for _, p := range pkgs {
+		rep.Packages = append(rep.Packages, *p)
+	}
+	// Map order is random; sorted, the dashboard keeps its bars in place between runs.
+	sort.Slice(rep.Packages, func(i, j int) bool { return rep.Packages[i].Name < rep.Packages[j].Name })
+	for _, p := range rep.Packages {
+		fmt.Printf("%-50s %5.1f%%  %d ok, %d fehlgeschlagen\n", p.Name, p.Coverage, p.Passed, p.Failed)
+	}
+	return writeCoverage(rep)
+}
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "serve" {
 		serve()
+	}
+	if len(os.Args) > 1 && os.Args[1] == "coverage" {
+		if err := runCoverage(); err != nil {
+			fmt.Fprintln(os.Stderr, "coverage:", err)
+			os.Exit(1)
+		}
+		return
 	}
 	// agent runs the chat bridge on its own port, outside of Air's restarts.
 	if len(os.Args) > 1 && os.Args[1] == "agent" {

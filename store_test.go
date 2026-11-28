@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func newItems(t *testing.T) *table[InventoryItem] {
@@ -234,5 +235,40 @@ func TestConcurrent(t *testing.T) {
 	}
 	if len(recs) != 50 || len(seen) != 50 {
 		t.Fatalf("records %d, unique IDs %d; want 50/50", len(recs), len(seen))
+	}
+}
+
+// TestTaskTimes: the store owns created/started/done; the client cannot set or wipe them.
+func TestTaskTimes(t *testing.T) {
+	clock := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	old := now
+	now = func() time.Time { return clock }
+	t.Cleanup(func() { now = old })
+	at := func(h int) string { return time.Date(2026, 11, 28, h, 0, 0, 0, time.UTC).Format(time.RFC3339) }
+	tb := &table[KanbanTask]{dir: t.TempDir(), file: "kanban.json", id: func(r *KanbanTask) *int { return &r.ID }, check: checkTask, stamp: stampTask}
+
+	k, _ := tb.create(KanbanTask{Title: "Hook", CreatedAt: "gefälscht", DoneAt: "gefälscht"})
+	if k.CreatedAt != at(10) || k.StartedAt != "" || k.DoneAt != "" {
+		t.Fatalf("create = %+v", k)
+	}
+	steps := []struct {
+		hour                   int
+		status                 taskStatus
+		created, started, done string
+	}{
+		{11, statusBacklog, at(10), "", ""},        // PUT without times keeps created_at
+		{12, statusInProgress, at(10), at(12), ""}, // start
+		{13, statusInProgress, at(10), at(12), ""}, // edit title only: start time stays
+		{14, statusDone, at(10), at(12), at(14)},   // finish
+		{15, statusInProgress, at(10), at(12), ""}, // reopened: done cleared, start kept
+		{16, statusBacklog, at(10), "", ""},        // back to backlog: both cleared
+		{17, statusDone, at(10), at(17), at(17)},   // backlog straight to done
+	}
+	for _, s := range steps {
+		clock = time.Date(2026, 11, 28, s.hour, 0, 0, 0, time.UTC)
+		got, err := tb.update(k.ID, KanbanTask{Title: "Hook", Status: s.status, StartedAt: "gefälscht"})
+		if err != nil || got.CreatedAt != s.created || got.StartedAt != s.started || got.DoneAt != s.done {
+			t.Fatalf("%d:00 %s = %+v, %v; want %s/%s/%s", s.hour, s.status, got, err, s.created, s.started, s.done)
+		}
 	}
 }

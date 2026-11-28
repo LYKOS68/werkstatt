@@ -132,6 +132,55 @@ func handleDelete[T any](tb *table[T]) http.HandlerFunc {
 	}
 }
 
+// health is the dashboard payload: runtime of this server, error log counts and the last coverage run.
+type health struct {
+	Runtime  errlog.Snapshot `json:"runtime"`
+	Errors   errorCounts     `json:"errors"`
+	Coverage coverageReport  `json:"coverage"`
+}
+
+// handleLayoutGet returns the stored canvas layout; without a file it is empty, never 404.
+func handleLayoutGet(w http.ResponseWriter, r *http.Request) {
+	l, err := layout.load()
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, l)
+}
+
+// handleLayoutPut replaces the whole layout and answers with the normalized state as stored.
+func handleLayoutPut(w http.ResponseWriter, r *http.Request) {
+	in, err := readBody[Layout](w, r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "body is not a valid layout")
+		return
+	}
+	l, err := layout.save(in)
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, l)
+}
+
+// healthPath is polled every few seconds; it stays out of the ring, or it would push out the requests that matter.
+const healthPath = "/api/health"
+
+func handleHealth(w http.ResponseWriter, r *http.Request) {
+	errs, err := countErrors()
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
+	cov, err := readCoverage()
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, health{Runtime: errlog.Take(recent), Errors: errs, Coverage: cov})
+}
+
 // --- error log: data/errors.jsonl via errlog, shared with the agent bridge ---
 
 // recent records every request continuously (session snapshot); 32 entries in fixed memory.
@@ -220,6 +269,8 @@ func withErrorLog(next http.Handler) http.Handler {
 			}
 			errlog.Append(e)
 		}
-		recent.Add(begin, what, strconv.Itoa(sw.status))
+		if r.URL.Path != healthPath {
+			recent.Add(begin, what, strconv.Itoa(sw.status))
+		}
 	})
 }
