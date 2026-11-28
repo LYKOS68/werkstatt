@@ -157,6 +157,7 @@ Entwicklungsbetrieb (3 Terminals):
 | Sitzung | Arbeitseinheit von ca. 2 h nach `session_guide.md`: Plan (Teil A, Nutzer), Leitfaden (Teil B, Agent), Rückmeldung |
 | Phase | Abschnitt einer Sitzung (0 Start, 1 Altlast, 2 Kern, 3 Anbindung, 4 Abschluss) mit Zeit- und Größenlimit |
 | Aufgabengröße | `S` (≤ 10 min), `M` (≤ 30 min), `L` (verboten, wird zerlegt) |
+| Eingabenbudget | Feste Zahl von Nutzer-Eingaben pro Sitzung mit festem Ergebnis je Eingabe (`session_guide.md`) |
 | Kurzschritt | Eine Zeile: Aktion → Prüfkriterium → Reaktion bei Fehlschlag |
 | Zustandsprüfung | Pflichtprüfung vor jeder Code-Generierung (`prime_directive.md` §9) |
 
@@ -171,6 +172,7 @@ Entwicklungsbetrieb (3 Terminals):
 | 2026-11-28 | Live-Reload (Air, Browser-Sync); Agent-Bridge `devagent` mit `x/net/websocket`; Chat in `web/`; §6 Komponentenstatus |
 | 2026-11-28 | Chat-Panel: einklappen, maximieren, Größe per Griff (Pointer Events, touchfähig); `Cache-Control: no-cache` für `web/` |
 | 2026-11-28 | Kopfnavigation: Vokal-Sprung ohne a/e/i/o in `web/app.js` |
+| 2026-11-28 | `session_guide.md`: Eingabenbudget (5 normal, max. 7; Planung ≤ 2; 1 Eingabe = 1 Phase = 1 Commit) |
 | 2026-11-28 | Skill `session_guide.md` (Ladeschritt 1b): Sitzung in Plan + Leitfaden, Phasen, Aufgabengrößen, Kurzschritte; §3-Ausnahme für Plan und Rückmeldung |
 | 2026-11-28 | Windows-Pfade in `AGENTS.md`, `LOCK_CONTRACT.md`, `readme`, `kanal.md` durch relative Pfade ersetzt (PC + Handy) |
 | 2026-11-28 | `AGENTS.md` Kernregel 4: Vorrang der Prime Directive bei Code-Arbeit |

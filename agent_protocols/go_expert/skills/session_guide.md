@@ -12,13 +12,23 @@ Ladeschritt 1b. Hier wird festgelegt, wie eine Sitzung (Richtwert 2 h) geplant, 
 
 Plan und Rückmeldung sind die Ausnahme vom JSON-Format (`prime_directive.md` §3). Alles dazwischen bleibt JSON.
 
-## Ablauf
+## Eingaben
 
-1. Sitzungsbeginn: Plan (Teil A) + Leitfaden (Teil B) nach den Vorlagen unten erstellen, im Chat vorlegen.
-2. Kein Code, bevor der Nutzer den Plan freigibt.
-3. Phasen der Reihe nach abarbeiten, ein Commit pro Phase.
-4. Bei jeder ⚑-Entscheidung stoppen und warten.
-5. Sitzungsende: Rückmeldung, Vorschlag für die nächste Sitzung.
+Normal 5 Nutzer-Eingaben pro Sitzung, höchstens 7. Jede Eingabe hat ein festes Ergebnis.
+
+| Nr. | Nutzer | Agent | Ergebnis |
+|---|---|---|---|
+| 1 | `Sitzung starten: <Ziel>` | Stand lesen, Teil A + Teil B erstellen | Plan im Chat, alle ⚑ gesammelt am Ende |
+| 2 | `freigegeben` + ⚑-Antworten (oder Korrektur) | Plan fixieren, Phase 0 + 1 ausführen | Stand geprüft, Altlast geschlossen, 1 Commit |
+| 3 | `weiter` | Phase 2 | Kern-Code + Test, 1 Commit |
+| 4 | `weiter` | Phase 3 | echter Lauf / Browsercheck, 1 Commit |
+| 5 | `weiter` | Phase 4 | Push, Rückmeldung, Vorschlag nächste Sitzung |
+
+- **Planung ≤ 2 Eingaben.** Korrektur in Eingabe 2 → genau eine überarbeitete Fassung, dann fix. Passt sie nicht → Ziel verkleinern, nicht weiter planen.
+- **Kein Code vor Eingabe 2.**
+- **⚑ gebündelt** am Ende des Plans oder einer Phase, Antwort kommt mit der nächsten Eingabe.
+- **Eine Eingabe = eine Phase = ein Commit.** Der Agent startet nie die nächste Phase ohne Eingabe.
+- **Puffer: 2 Störungseingaben** für fehlgeschlagene Prüfungen. Danach Phase abbrechen → Altlast der nächsten Sitzung (Manifest §6).
 
 ## Aufgabengrößen
 
