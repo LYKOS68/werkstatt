@@ -19,6 +19,7 @@ import (
 
 	"github.com/LYKOS68/werkstatt/agent_protocols/go_expert/capabilities"
 	"github.com/LYKOS68/werkstatt/devagent"
+	"github.com/LYKOS68/werkstatt/reimarchiv"
 )
 
 // Hunspell de_DE (LibreOffice), encoded in ISO-8859-1.
@@ -82,10 +83,16 @@ type apiError struct {
 
 func listPath(id string) string { return filepath.Join(dataDir, id+"_one_syllable.json") }
 
+// writeJSON indents the body, so curl and the browser show readable JSON; it marshals before the header
+// (json_serialization.md rule 6), so a marshalling failure still becomes a 500.
 func writeJSON(w http.ResponseWriter, status int, v any) {
+	body, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		status, body = http.StatusInternalServerError, []byte(`{"error":"response not serializable"}`)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(v)
+	w.Write(append(body, '\n'))
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {
@@ -438,6 +445,32 @@ func runCoverage() error {
 	return writeCoverage(rep)
 }
 
+// runReimarchiv derives data/reimarchiv.json from the songs in the Bestand; docs/ word lists stay untouched,
+// so the personal archive never mixes with the external dictionary.
+func runReimarchiv() error {
+	recs, err := lyrics.list()
+	if err != nil {
+		return err
+	}
+	songs := make([]reimarchiv.Song, len(recs))
+	for i, r := range recs {
+		songs[i] = reimarchiv.Song{ID: r.ID, Title: r.Title, Content: r.Content}
+	}
+	arch := reimarchiv.Build(songs)
+	data, err := json.MarshalIndent(arch, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := writeAtomic(storeDir, "reimarchiv.json", data); err != nil {
+		return err
+	}
+	for _, s := range arch.Songs {
+		fmt.Printf("%-20s %3d Endwörter, %2d Reimfamilien\n", s.Title, len(s.Ends), len(s.Families))
+	}
+	fmt.Printf("über alle Songs: %d Reimfamilien\n", len(arch.Keys))
+	return nil
+}
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "serve" {
 		serve()
@@ -445,6 +478,13 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "coverage" {
 		if err := runCoverage(); err != nil {
 			fmt.Fprintln(os.Stderr, "coverage:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "reimarchiv" {
+		if err := runReimarchiv(); err != nil {
+			fmt.Fprintln(os.Stderr, "reimarchiv:", err)
 			os.Exit(1)
 		}
 		return

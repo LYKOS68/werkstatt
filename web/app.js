@@ -576,17 +576,33 @@ const addEntry = (kind, text) => {
 }
 for (const { kind, text } of entries.splice(0)) addEntry(kind, text)
 
-// formatResult turns the agent's JSON answer (prime_directive.md §3) into readable lines; null if it is no such JSON.
+// cleanMarkdown strips Markdown artifacts (fences, headings, emphasis, inline code) so plain CLI text reads cleanly.
+const cleanMarkdown = text => text
+  .split('\n').filter(l => !/^\s*```/.test(l)).join('\n')
+  .replace(/^#{1,6}\s+/gm, '')
+  .replace(/(\*\*|__)(.+?)\1/g, '$2')
+  .replace(/`([^`\n]+)`/g, '$1')
+
+// detailLines renders error details as "key: value" lines; lists become one indented line per item.
+const detailLines = details => Object.entries(details ?? {}).flatMap(([k, v]) =>
+  k === 'question' ? [] : Array.isArray(v) ? [`  ${k}:`, ...v.map(x => `    – ${typeof x === 'object' ? JSON.stringify(x) : x}`)]
+    : [`  ${k}: ${typeof v === 'object' && v ? JSON.stringify(v) : v}`])
+
+// formatResult turns the agent's JSON answer (prime_directive.md §3) into readable lines.
+// Without such JSON it returns the text with Markdown artifacts removed, or null if nothing changes.
 const formatResult = text => {
   const i = text.indexOf('{'), j = text.lastIndexOf('}')
-  if (i < 0 || j < i) return null
-  let r
-  try { r = JSON.parse(text.slice(i, j + 1)) } catch { return null }
+  let r = null
+  if (i >= 0 && j > i) try { r = JSON.parse(text.slice(i, j + 1)) } catch {}
   if (r?.status === 'error' && r.error) {
-    const d = r.error.details && Object.keys(r.error.details).length ? `\n${JSON.stringify(r.error.details, null, 2)}` : ''
-    return { kind: 'stderr', text: `✖ ${r.error.code}: ${r.error.message}${d}` }
+    const q = r.error.details?.question
+    const lines = [`✖ ${r.error.code}: ${r.error.message}`, ...detailLines(r.error.details), q ? `❓ ${q}` : '']
+    return { kind: 'stderr', text: lines.filter(Boolean).join('\n') }
   }
-  if (r?.status !== 'ok' || !r.result) return null
+  if (r?.status !== 'ok' || !r.result) {
+    const clean = cleanMarkdown(text)
+    return clean === text ? null : { kind: 'stdout', text: clean }
+  }
   const lines = [`✔ ${r.task ?? ''}`.trim(), r.result.summary ?? '']
   for (const c of r.result.changes ?? []) lines.push(`  ${c.action} ${c.file}${c.detail ? ' – ' + c.detail : ''}`)
   const checks = Object.entries(r.result.checks ?? {}).map(([k, v]) => `${k} ${v}`)

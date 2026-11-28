@@ -153,14 +153,15 @@ type apiError struct {
 
 ```go
 func writeJSON(w http.ResponseWriter, status int, v any) {
-	body, err := json.Marshal(v)
+	body, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		status, body = http.StatusInternalServerError, []byte(`{"error":"response not serializable"}`)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	w.Write(body)
+	w.Write(append(body, '\n'))
 }
 ```
 
-> Stand heute: Das aktuelle `writeJSON` in `main.go` ruft erst `WriteHeader` auf und ignoriert den Fehler von `Encode`. Regel 6 ist dort also noch nicht umgesetzt.
+7. **Pretty-Print.** Jede Antwort ist mit 2 Leerzeichen eingerückt und endet mit `\n`; Clients dürfen sich nicht auf Leerraum verlassen.
+

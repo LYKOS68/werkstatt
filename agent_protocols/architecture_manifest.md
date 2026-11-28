@@ -25,6 +25,10 @@ main.go                                   package main
 ├── agent_protocols/go_expert/capabilities   package capabilities
 │   └── sorting_algorithm.go
 │       └── Standardbibliothek: encoding/json, errors, sort, unicode/utf8
+├── reimarchiv                               package reimarchiv, persönliches Reimarchiv aus den Songs im Bestand (ohne I/O)
+│   ├── reimarchiv.go                        Key (Reimschlüssel wie rhymeKey in web/rhyme.js), EndWord, Build → Archive (Endwörter, Reimfamilien je Song, Schlüssel über alle Songs)
+│   │   └── Standardbibliothek: slices, strings, unicode
+│   └── reimarchiv_test.go                   Key, EndWord, Kopfzeilen, Familien, Determinismus
 ├── errlog                                   package errlog, gemeinsam für serve und agent (zweites Programm, architecture_standards §7)
 │   ├── errlog.go                            Entry, Snapshot, Ring, Take, Stack, Append (O_APPEND, eine Zeile = ein Write)
 │   │   └── Standardbibliothek: encoding/json, fmt, log, os, path/filepath, runtime, sync, time
@@ -79,7 +83,7 @@ Ordner/Package entsteht erst mit echtem Code (Prime Directive §9.2), nie leer a
 | Modul | Heute | Ziel-Ordner bei Aufteilung | Status |
 |---|---|---|---|
 | Canvas | `web/canvas.js`, `web/index.html`, `web/style.css` | `web/` (bleibt) | vorhanden |
-| Reimarchiv | `main.go` (Generator, Datenebene, API), `web/rhyme.js`, `docs/*_one_syllable.json` | `reimarchiv/` ab > 500 Zeilen `main.go` | vorhanden |
+| Reimarchiv | `main.go` (Generator, Datenebene, API), `web/rhyme.js`, `docs/*_one_syllable.json`; persönliches Reimarchiv in `reimarchiv/` | `reimarchiv/` | vorhanden |
 | Modellverwaltung | `devagent/devagent.go` (`backends`, Auto-Routing) | `modelle/` erst mit eigener Logik (z. B. Modellwahl pro Backend) | Ansatz in `devagent` |
 | Monitoring | – | `monitoring/` erst mit erstem Messwert | geplant |
 
@@ -105,6 +109,7 @@ Zur Laufzeit von `main.go`:
 | `go run .` | `loadLists` + `readClasses`; fehlt eins → `loadDictionary` (mit `markClass`) → `scanText` für `docs/lyrics/` → `SortWords` → Listen schreiben |
 | `go run . <ordner>…` | wie oben, aber mit den angegebenen Ordnern statt `docs/lyrics/` |
 | `go run . coverage` | `go test -cover -json ./...` → `runCoverage` → `data/coverage.json` (atomar, nicht in git) für das Dashboard |
+| `go run . reimarchiv` | `lyrics.list()` → `reimarchiv.Build` → `data/reimarchiv.json` (atomar); liest nur den Bestand, nie `docs/` |
 | `go run . serve` | API und `web/` auf `localhost:8000`; `go run main.go serve` baut seit `api.go`/`store.go` nicht mehr |
 | `go run . agent` | Agent-Bridge auf `127.0.0.1:8001`, Route `GET /agent?token=…` (WebSocket); `loadToken` legt das Agent-Token an |
 
@@ -127,6 +132,7 @@ Entwicklungsbetrieb (3 Terminals):
 | `data/coverage.json` | Testabdeckung je Package (`coverageReport`), nicht in git | schreiben (`go run . coverage`, `writeCoverage`), lesen (`readCoverage`) | erlaubt |
 | `data/errors.jsonl` | Fehlerprotokoll von `serve` und `agent`: eine Zeile je 5xx, Absturz oder fehlgeschlagenem Agent-Lauf, nicht in git | anhängen (`errlog.Append`) | erlaubt |
 | `data/layout.json` | Canvas-Layout (`Layout`: `pos`, `groups`), entsteht beim ersten PUT | lesen + schreiben (`layoutStore`, atomar) | erlaubt |
+| `data/reimarchiv.json` | Persönliches Reimarchiv (`reimarchiv.Archive`), abgeleitet aus `data/lyrics.json`, getrennt von `docs/*_one_syllable.json` | schreiben (`go run . reimarchiv`) | erlaubt |
 | `data/inventory.json`, `data/lyrics.json`, `data/kanban.json` | Bestand (`{next_id, records}`), versioniert in git; `data/*.tmp` in `.gitignore` | lesen + schreiben (`store.go`, `storeDir`) | erlaubt |
 
 **Direktive `DOCS_READ_BLOCK`:**
@@ -167,6 +173,8 @@ Entwicklungsbetrieb (3 Terminals):
 | Layout | `{ pos: { <id>: [x, y] }, groups: [[<id>, …]] }`; Quelle `GET /api/layout` beim Start (`canvas.setLayout` vor `add`), nach jedem Loslassen ganzer Stand per `PUT /api/layout` (`createLayoutSync` in `app.js`: ein PUT zur Zeit, neuester Stand gewinnt); `pointercancel` stellt den Startzustand her |
 | Fensterleiste | `#wins` unten links, nur im Tab Canvas: ein Umschalter je Fenster (`aria-pressed` = offen); Schließen = `canvas.setClosed(el, true)` (verlässt die Gruppe, kein Einrastziel, keine Kanten gezeichnet), Öffnen zeigt und fokussiert; nicht gespeichert |
 | Song-Fenster | Ein Fenster je LyricProject aus `GET /api/lyrics` (`createSongWindow` in `app.js`), ID `song-<id>`, Text per `textContent`; liegt im Song-Bereich unter den Vokal-Fenstern (Beschriftung `.zone`), in der Fensterleiste nach dem Trenner |
+| Endwort | Letztes Wort einer Textzeile (nur Buchstaben); Zeilen, die mit `*`, `(`, `[` oder `#` beginnen, sind Kopfzeilen und zählen nicht |
+| Reimfamilie | Endwörter mit gleichem Reimschlüssel (`Key`, wie `rhymeKey`) in ≥ 2 Zeilen; je Song (`families`) und über alle Songs (`keys`) |
 | Agent-Bridge | Prozess `main.go agent`: nimmt Chat-Befehle per WebSocket an, startet ein CLI, streamt dessen Ausgabe zurück |
 | Backend-Alias | Name eines CLI in der Bridge: `claude`, `opencode`, `agy` |
 | Auto-Routing | Backend-Wahl `auto`: Architektur-Stichwörter oder > 300 Zeichen → `claude`, sonst `opencode` |

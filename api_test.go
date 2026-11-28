@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -73,6 +74,11 @@ func TestAPI(t *testing.T) {
 		}
 		b, _ := io.ReadAll(res.Body)
 		res.Body.Close()
+		// Responses are indented; compacting keeps the expectations independent of whitespace.
+		var flat bytes.Buffer
+		if json.Compact(&flat, b) == nil {
+			b = flat.Bytes()
+		}
 		if res.StatusCode != s.status || !strings.Contains(string(b), s.contains) {
 			t.Errorf("%s: %s %s = %d %s; want %d containing %q", s.name, s.method, s.path, res.StatusCode, b, s.status, s.contains)
 		}
