@@ -14,7 +14,7 @@ Diese Tabelle ist verbindlich. Eine Route, die hier nicht steht, gibt es nicht.
 | GET | `/api/vowels/{id}/words` | `handleVowel(true)` | 200 | Wörter eines Vokals (`[]string`) |
 | alle | `/api/` (Rest) | `handleAPIFallback` | – | 404 oder 405 als JSON-Fehler |
 | alle | `/` | `http.FileServer("web")` | 200 | Dateien aus `web/` |
-| GET | `/agent` (Port 8001, `main.go agent`) | `websocket.Server{Handshake: checkOrigin, Handler: session}` | 101 | WebSocket, Protokoll in `json_serialization.md`; fremder Origin → 403 |
+| GET | `/agent?token=…` (Port 8001, `main.go agent`) | `websocket.Server{Handshake: handshake(token), Handler: session}` | 101 | WebSocket, Protokoll in `json_serialization.md`; fremder Origin oder falsches Agent-Token → 403 |
 
 `{id}` ist eine Vokal-ID aus `aeiouäöü` in Dateinamen-Form: `a`, `e`, `i`, `o`, `u`, `ae`, `oe`, `ue`.
 

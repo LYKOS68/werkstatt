@@ -222,7 +222,7 @@ const sendChat = () => {
   if (!text) return
   const read = text.match(/^\/(?:lies|read)\s+(\S+)$/)
   const msg = read ? { type: 'read', path: read[1] } : { type: 'prompt', backend: backendSel.value, text }
-  if (!agent.send(msg)) return addEntry('stderr', 'Agent nicht erreichbar: go run main.go agent')
+  if (!agent.send(msg)) return addEntry('stderr', 'Agent nicht erreichbar: go run main.go agent, dann den Link mit #token aus dessen Ausgabe öffnen')
   addEntry('user', text)
   chatInput.value = ''
 }

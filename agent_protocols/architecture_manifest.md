@@ -21,7 +21,7 @@ main.go                                   package main
 │   └── sorting_algorithm.go
 │       └── Standardbibliothek: encoding/json, errors, sort, unicode/utf8
 └── devagent                                 package devagent (nur Entwicklung, Modus agent)
-    └── devagent.go                          WebSocket-Handler, Backend-Aliase, Auto-Routing, Snapshot, Build-Check
+    └── devagent.go                          WebSocket-Handler, Agent-Token, Backend-Aliase, Auto-Routing, Snapshot, Build-Check
         ├── golang.org/x/net/websocket
         └── externe CLIs: claude, opencode, agy
 
@@ -30,7 +30,7 @@ opencode.json           Instruction-Bündel: Reihenfolge der Ladeschritte (Quell
 
 web/index.html          Werkzeugleiste (Wortart-Filter, Linienstil, Kantenstatus), Fenster-Vorlage mit 4 Ankern (Slot 0)
 └── web/app.js          Vokal-Sprung ohne a/e/i/o, Filter nach Wortart, Kantenstatus, Agent-Chat (Log in sessionStorage)
-    ├── web/api.js      → HTTP → main.go serve (/api/...); connectAgent → WebSocket → main.go agent (/agent)
+    ├── web/api.js      → HTTP → main.go serve (/api/...); connectAgent → WebSocket → main.go agent (/agent?token=…)
     ├── web/rhyme.js
     └── web/canvas.js   Navigation, Verbindungsstatus-Manager (Kanten, Slots pro Fensterseite, Linienstile, localStorage)
 ```
@@ -59,6 +59,17 @@ agent_protocols/
     └── references/frontend_standards.md  Modulgrenzen, Performance und Interaktion in web/
 ```
 
+### Zielstruktur (Module)
+
+Ordner/Package entsteht erst mit echtem Code (Prime Directive §9.2), nie leer auf Vorrat.
+
+| Modul | Heute | Ziel-Ordner bei Aufteilung | Status |
+|---|---|---|---|
+| Canvas | `web/canvas.js`, `web/index.html`, `web/style.css` | `web/` (bleibt) | vorhanden |
+| Reimarchiv | `main.go` (Generator, Datenebene, API), `web/rhyme.js`, `docs/*_one_syllable.json` | `reimarchiv/` ab > 500 Zeilen `main.go` | vorhanden |
+| Modellverwaltung | `devagent/devagent.go` (`backends`, Auto-Routing) | `modelle/` erst mit eigener Logik (z. B. Modellwahl pro Backend) | Ansatz in `devagent` |
+| Monitoring | – | `monitoring/` erst mit erstem Messwert | geplant |
+
 ## 2. Ladelogik
 
 | Agent | Schritt | Datei | Pflicht |
@@ -79,7 +90,7 @@ Zur Laufzeit von `main.go`:
 | `go run .` | `loadLists` + `readClasses`; fehlt eins → `loadDictionary` (mit `markClass`) → `scanText` für `docs/lyrics/` → `SortWords` → Listen schreiben |
 | `go run . <ordner>…` | wie oben, aber mit den angegebenen Ordnern statt `docs/lyrics/` |
 | `go run . serve` | API und `web/` auf `localhost:8000` |
-| `go run . agent` | Agent-Bridge auf `127.0.0.1:8001`, Route `GET /agent` (WebSocket) |
+| `go run . agent` | Agent-Bridge auf `127.0.0.1:8001`, Route `GET /agent?token=…` (WebSocket); `loadToken` → gibt Link mit `#token=` aus |
 
 Entwicklungsbetrieb (3 Terminals):
 
@@ -133,6 +144,8 @@ Entwicklungsbetrieb (3 Terminals):
 | Agent-Bridge | Prozess `main.go agent`: nimmt Chat-Befehle per WebSocket an, startet ein CLI, streamt dessen Ausgabe zurück |
 | Backend-Alias | Name eines CLI in der Bridge: `claude`, `opencode`, `agy` |
 | Auto-Routing | Backend-Wahl `auto`: Architektur-Stichwörter oder > 300 Zeichen → `claude`, sonst `opencode` |
+| Agent-Token | Geheimnis für `/agent`: `WERKSTATT_TOKEN` oder `<UserConfigDir>/werkstatt/agent.token` (0600, 64 Hex-Zeichen); Browser übernimmt es einmal aus `#token=` in `localStorage` (`werkstatt-agent-token`) |
+| Zielstruktur | Geplante Aufteilung in Module Canvas, Reimarchiv, Modellverwaltung, Monitoring (§1) |
 | Snapshot | Größe + Änderungszeit aller Repo-Dateien vor einem Lauf; Differenz = gemeldete Änderungen |
 | Chat-Panel | Zustand `open`, `collapsed`, `max`, `w`, `h` in `localStorage` (`einsilber-chat-ui`); Griff oben links, da unten rechts verankert |
 | Live-Reload | Air (Go, Prozessneustart) und Browser-Sync (Web, Seiten-Reload/CSS-Injektion) |
@@ -152,6 +165,7 @@ Entwicklungsbetrieb (3 Terminals):
 | 2026-11-28 | Live-Reload (Air, Browser-Sync); Agent-Bridge `devagent` mit `x/net/websocket`; Chat in `web/`; §6 Komponentenstatus |
 | 2026-11-28 | Chat-Panel: einklappen, maximieren, Größe per Griff (Pointer Events, touchfähig); `Cache-Control: no-cache` für `web/` |
 | 2026-11-28 | Kopfnavigation: Vokal-Sprung ohne a/e/i/o in `web/app.js` |
+| 2026-11-28 | Branch `frontend` auf GitHub; `.gitignore` (Binary `werkstatt`); Agent-Token für `/agent` (`handshake`, `loadToken`, `web/api.js`); Zielstruktur der Module (§1) |
 | 2026-11-28 | Slot-System in `web/canvas.js`: Slot-Schlüssel mit optionalem Index, dynamische Anker pro Fensterseite, mehrere Kanten pro Seite; Ladelogik an `opencode.json` angeglichen |
 
 ## 6. Komponentenstatus
@@ -165,6 +179,6 @@ Entwicklungsbetrieb (3 Terminals):
 | Wortart-Filter, Statusanzeigen | `web/app.js` | fertig | Headless-Browser |
 | Agent-Chat | `web/app.js`, `web/api.js` | fertig | Headless-Browser über Browser-Sync |
 | Chat-Panel (einklappen, maximieren, Größe) | `web/app.js`, `web/style.css` | fertig | Desktop + Touch, Zustand nach Reload |
-| Agent-Bridge | `devagent/devagent.go` | fertig | claude, opencode, agy; Origin-Sperre 403; `/lies` + `docs/`-Sperre |
+| Agent-Bridge | `devagent/devagent.go` | fertig | claude, opencode, agy; Origin-Sperre 403; Token: ohne/falsch 403, richtig 101 (curl); `/lies` + `docs/`-Sperre |
 | Live-Reload | `.air.toml`, Browser-Sync | fertig | Air-Neustart bei `*.go`, CSS-Injektion |
 | Sitzungsfortsetzung | `devagent` | nur `claude` (`--session-id`/`--resume`) | – |

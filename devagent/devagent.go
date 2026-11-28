@@ -8,6 +8,8 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -139,7 +141,12 @@ func Serve(addr string) error {
 		_, err := exec.LookPath(backends[i].cmd)
 		backends[i].Available = err == nil
 	}
-	srv := websocket.Server{Handshake: checkOrigin, Handler: websocket.Handler(session)}
+	token, err := loadToken()
+	if err != nil {
+		return fmt.Errorf("INIT_FAILED: %w", err)
+	}
+	fmt.Fprintf(os.Stderr, "agent: im Browser einmal öffnen: http://localhost:8000/#token=%s\n", token)
+	srv := websocket.Server{Handshake: handshake(token), Handler: websocket.Handler(session)}
 	mux := http.NewServeMux()
 	mux.Handle("GET /agent", srv)
 	return http.ListenAndServe(addr, mux)
@@ -152,6 +159,45 @@ func checkOrigin(_ *websocket.Config, r *http.Request) error {
 		return errors.New("origin not allowed")
 	}
 	return nil
+}
+
+// handshake admits a socket only with a local origin and the agent token; the origin check alone
+// would still let any local process or browser tab on this machine drive the CLIs.
+func handshake(token string) func(*websocket.Config, *http.Request) error {
+	return func(cfg *websocket.Config, r *http.Request) error {
+		if err := checkOrigin(cfg, r); err != nil {
+			return err
+		}
+		if subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("token")), []byte(token)) != 1 {
+			return errors.New("token invalid")
+		}
+		return nil
+	}
+}
+
+// loadToken prefers WERKSTATT_TOKEN, otherwise keeps one random token in the user config dir,
+// so it survives restarts and the browser does not need a new link every time.
+func loadToken() (string, error) {
+	if t := os.Getenv("WERKSTATT_TOKEN"); t != "" {
+		return t, nil
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "werkstatt", "agent.token")
+	if b, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(b))) >= 32 {
+		return strings.TrimSpace(string(b)), nil
+	}
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	t := hex.EncodeToString(b)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", err
+	}
+	return t, os.WriteFile(path, []byte(t+"\n"), 0o600)
 }
 
 // session reads commands until the socket closes; at most one CLI run per connection at a time.
