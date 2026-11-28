@@ -4,13 +4,13 @@ Verbindliche Regeln für jede KI und jedes CLI im Arbeitsbereich `werkstatt` (Au
 
 ## Kernregel 1: Schutz & Startpflicht
 
-Es gilt uneingeschränkt der [LOCK_CONTRACT.md](file:///C:/Users/RPC/Documents/GitHub/werkstatt/LOCK_CONTRACT.md): `C:\Users\RPC\Documents\GitHub\werkstatt\grindoff-archiv` (sowie `.user`) darf **ausschließlich auf ausdrückliche Anforderung des USERS** gelesen, aufgelistet oder durchsucht werden. Bei jedem Session-Start werden zuerst [LOCK_CONTRACT.md](file:///C:/Users/RPC/Documents/GitHub/werkstatt/LOCK_CONTRACT.md), [PCK-user.json](file:///C:/Users/RPC/Documents/GitHub/werkstatt/pck/PCK-user.json) und [readme](file:///C:/Users/RPC/Documents/GitHub/werkstatt/readme) geladen, um alle Direktiven auf den USER abzurichten.
+Es gilt uneingeschränkt der [LOCK_CONTRACT.md](LOCK_CONTRACT.md): `grindoff-archiv/` (sowie `.user`) darf **ausschließlich auf ausdrückliche Anforderung des USERS** gelesen, aufgelistet oder durchsucht werden. Bei jedem Session-Start werden zuerst [LOCK_CONTRACT.md](LOCK_CONTRACT.md), [PCK-user.json](pck/PCK-user.json) und [readme](readme) geladen, um alle Direktiven auf den USER abzurichten.
 
 ## Kernregel 2: Ordner als verbindliche Bereiche
 
 Jeder Ordner in `werkstatt` definiert einen verbindlichen Zuständigkeitsbereich; neue Inhalte dürfen nicht ungeordnet abgelegt oder bereichsfremd vermischt werden:
-- **Root (`werkstatt/`):** Nur zentrale Einstiegs-, Kanal-, Manager-Katalog- und Vertragsdateien ([AGENTS.md](file:///C:/Users/RPC/Documents/GitHub/werkstatt/AGENTS.md), [GEMINI.md](file:///C:/Users/RPC/Documents/GitHub/werkstatt/GEMINI.md), [LOCK_CONTRACT.md](file:///C:/Users/RPC/Documents/GitHub/werkstatt/LOCK_CONTRACT.md), [kanal.md](file:///C:/Users/RPC/Documents/GitHub/werkstatt/kanal.md), [manager.csv](file:///C:/Users/RPC/Documents/GitHub/werkstatt/manager.csv), [readme](file:///C:/Users/RPC/Documents/GitHub/werkstatt/readme)).
-- **`pck/`:** Verbindlicher Bereich für User-Direktiven und Kernel-Daten ([PCK-user.json](file:///C:/Users/RPC/Documents/GitHub/werkstatt/pck/PCK-user.json)); Änderungen erfolgen erst nach Bestätigung eines `Kernel-Update-Vorschlag(Datei : X): [Eintrag]`.
+- **Root (`werkstatt/`):** Nur zentrale Einstiegs-, Kanal-, Manager-Katalog- und Vertragsdateien ([AGENTS.md](AGENTS.md), [GEMINI.md](GEMINI.md), [LOCK_CONTRACT.md](LOCK_CONTRACT.md), [kanal.md](kanal.md), [manager.csv](manager.csv), [readme](readme)).
+- **`pck/`:** Verbindlicher Bereich für User-Direktiven und Kernel-Daten ([PCK-user.json](pck/PCK-user.json)); Änderungen erfolgen erst nach Bestätigung eines `Kernel-Update-Vorschlag(Datei : X): [Eintrag]`.
 - **`grindoff-archiv/`:** Verbindlich gesperrter Archiv-Bereich ohne automatischen Zugriff.
 - **Kanal-Bereiche (`offgridyt`):** Operative Themen-, Format- und Projektordner werden ausschließlich als eigene verbindliche Bereiche nach User-Freigabe angelegt und strikt getrennt geführt.
 

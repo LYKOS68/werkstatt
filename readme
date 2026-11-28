@@ -12,7 +12,7 @@
 
 ## Orientierung im Ordner
 
-- **[kanal.md](file:///C:/Users/RPC/Documents/GitHub/werkstatt/kanal.md):** Zielgruppe, Abgrenzung, Video-Aufbau und KI-Arbeitsweise von OFFGRIDYT.
-- **[LOCK_CONTRACT.md](file:///C:/Users/RPC/Documents/GitHub/werkstatt/LOCK_CONTRACT.md) & [AGENTS.md](file:///C:/Users/RPC/Documents/GitHub/werkstatt/AGENTS.md):** Verbindliche Regeln, Ordner-Bereiche und Schutzvertrag.
-- **`pck/` ([PCK-user.json](file:///C:/Users/RPC/Documents/GitHub/werkstatt/pck/PCK-user.json)):** User-Direktiven, Ressourcen und Grenzen.
+- **[kanal.md](kanal.md):** Zielgruppe, Abgrenzung, Video-Aufbau und KI-Arbeitsweise von OFFGRIDYT.
+- **[LOCK_CONTRACT.md](LOCK_CONTRACT.md) & [AGENTS.md](AGENTS.md):** Verbindliche Regeln, Ordner-Bereiche und Schutzvertrag.
+- **`pck/` ([PCK-user.json](pck/PCK-user.json)):** User-Direktiven, Ressourcen und Grenzen.
 - **`grindoff-archiv/`:** Verbindlich gesperrter Archiv-Bereich (Zugriff ausschließlich auf ausdrückliche User-Anforderung).

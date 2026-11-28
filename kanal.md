@@ -51,7 +51,7 @@ Statt jedes Mal bei null ein Einzelthema zu suchen, stehen **große Bau-Projekte
 2. **REIMARCHIV und GENERATOR bauen** — Strukturiertes Archiv für Reime/Texte plus eigener Generator.
 3. **PROMPT ARCHIV und SESSIONPROTOKOLLE bauen** — Geordnetes Archiv für funktionierende Prompts sowie nachvollziehbare Protokolle zu jeder Bau-Session.
 
-*(Verbindliche Projektordner werden gemäß [LOCK_CONTRACT.md](file:///C:/Users/RPC/Documents/GitHub/werkstatt/LOCK_CONTRACT.md) erst angelegt, wenn das jeweilige Projekt konkret startet.)*
+*(Verbindliche Projektordner werden gemäß [LOCK_CONTRACT.md](LOCK_CONTRACT.md) erst angelegt, wenn das jeweilige Projekt konkret startet.)*
 
 ---
 
