@@ -47,3 +47,22 @@ D  A+A    Verdammt Man · sag mal · ab Man · Nacht lang · Fuck up Man · Arsc
 ### 06 – Offen / nächste Schritte
 - Rap: Zwei Seelen ab Line 17 in 2ern, danach Plan, Fluch, Kein Fake. Claude analysiert einen ganzen Song vor, der User korrigiert nur Aussprache und Line-Grenzen.
 - Software: Ein kleines Stück aus MyOS nach demselben Prinzip zerlegen. Die ZIPs werden in einen eigenen leeren Ordner entpackt, nichts wird ausgeführt.
+
+### 07 – Pflicht-Bauteile jeder Line (unabhängig vom Inhalt)
+**Muss:**
+1. **Takt:** 1 Line = 1 Bar = 4 Zählzeiten × 4 Positionen = 16 (Triplet: 12 oder 24).
+2. **Belegung:** Jede Position ist Silbe oder Pause (X), höchstens 16 Silben. Zur Belegung gehört auch, **auf welcher Position der Reim liegt** (Betonung). Ob der Anker auf eine feste Zählzeit fallen muss, ist noch nicht geprüft.
+3. **Line-Grenze:** kommt aus dem Takt, nicht aus dem Satz.
+4. **Endanker:** Die Line endet auf einem Reimanker (Vokalfolge nach Aussprache).
+5. **Partner:** Ein Anker reimt erst ab zwei Treffern. Die kleinste funktionierende Einheit ist der **2er**.
+
+**Kann:** Binnenanker, Übergang, Baupläne (Staffel-Kette, Ein-Anker-Kette), Module ab 4er.
+
+### 08 – Raster offiziell bestätigt, Anker auf 2 und 4, Feld als kleinste Einheit
+- **Recherche:** Die Rap-Forschung (Ohriner, Adams) arbeitet mit genau diesem Raster: 16 Positionen pro Bar (16tel im 4/4-Takt). Ohriner empfiehlt, Flow so weit wie möglich auf dem 16tel-Raster zu notieren. Triplet-Flow (12/24) gilt als eigener Fall. Bei Double-Time oder Chopper gibt es auch 32 Positionen. 16 ist also das Raster, keine feste Obergrenze.
+- **Notation wie bei Noten:** Jede Position ist eine Zelle mit Silbe oder Pause (X). Zusätzlich braucht es ein Zeichen für Betonung und eins für Anker.
+- **Regel (User):** Die Hauptanker liegen auf **2 und 4** (Snare/Backbeat). Binnenanker auf 2, Endanker auf 4.
+- **Kleinste Einheit = Feld:** halbe Line = 2 Zählzeiten = 8 Positionen. Feld 1 endet auf 2, Feld 2 endet auf 4.
+  `Position → Feld → Line → 2er → 4er …`
+- Geprüft an Line 2: `tief in meiner [Brust] (B auf 2) | und sie sind am [Streitn] (A auf 4)`
+- **Offen:** Anker auf 1 und 3 sind möglich, dann meistens als Binnenreim. Das ist noch nicht sicher und muss geprüft werden, zum Beispiel an Line 4 (`B A A`) und Line 9 (`D D D`).

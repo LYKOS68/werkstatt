@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Einsilber</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header class="bar">
+  <strong class="brand">Einsilber</strong>
+  <input id="q" type="search" placeholder="Reim: Nacht, aus …" autocomplete="off">
+  <nav id="jump" aria-label="Zu Vokal springen"></nav>
+  <nav id="pos" class="seg" aria-label="Wortart"></nav>
+  <div class="edges">
+    <select id="line-style" aria-label="Linienstil">
+      <option value="solid">── durchgezogen</option>
+      <option value="dashed">╌╌ gestrichelt</option>
+      <option value="dotted">┈┈ gepunktet</option>
+    </select>
+    <output id="edge-state" aria-live="polite">0 Kanten</output>
+    <button id="edge-clear" title="Alle Kanten lösen">Lösen</button>
+  </div>
+  <button id="chat-toggle" aria-expanded="false" aria-controls="chat">Agent-Chat</button>
+  <div class="zoom">
+    <button data-zoom="out" aria-label="Verkleinern">−</button>
+    <button data-zoom="fit">Alles</button>
+    <button data-zoom="in" aria-label="Vergrößern">+</button>
+  </div>
+</header>
+<div id="viewport">
+  <canvas id="map" aria-hidden="true"></canvas>
+  <div id="world"></div>
+</div>
+<p id="status">Lade Listen …</p>
+<aside id="chat" hidden aria-label="Agent-Chat">
+  <span id="chat-grip" title="Größe ändern · Doppelklick: Standardgröße"></span>
+  <header class="chat-head">
+    <strong>Agent</strong>
+    <select id="chat-backend" aria-label="Backend"><option value="auto">Auto</option></select>
+    <output id="chat-state" data-state="closed">getrennt</output>
+    <button id="chat-min" class="chat-ctl" aria-expanded="true" aria-controls="chat-log" title="Einklappen">–</button>
+    <button id="chat-max" class="chat-ctl" aria-pressed="false" title="Maximieren">□</button>
+    <button id="chat-close" class="chat-ctl" title="Schließen">×</button>
+  </header>
+  <div id="chat-log" role="log" aria-live="polite"></div>
+  <form id="chat-form">
+    <textarea id="chat-input" rows="2" placeholder="Befehl, z. B. Kanten dicker zeichnen · /lies web/app.js"></textarea>
+    <button id="chat-send">Senden</button>
+    <button type="button" id="chat-cancel" hidden>Stopp</button>
+  </form>
+</aside>
+<template id="win-tpl">
+  <article class="win">
+    <header class="win-head"><span class="win-vowel"></span><span class="win-count"></span></header>
+    <div class="win-body"></div>
+    <span class="anchor" data-side="top" data-slot="0"></span><span class="anchor" data-side="right" data-slot="0"></span>
+    <span class="anchor" data-side="bottom" data-slot="0"></span><span class="anchor" data-side="left" data-slot="0"></span>
+  </article>
+</template>
+</body>
+</html>

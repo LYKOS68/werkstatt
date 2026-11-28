@@ -1,0 +1,66 @@
+# Skill: Routing und Handler
+
+Ladeschritt 1. Hier wird festgelegt, welche REST-Routen es gibt und wie ein Handler aufgebaut ist.
+
+## Routentabelle
+
+Diese Tabelle ist verbindlich. Eine Route, die hier nicht steht, gibt es nicht.
+
+| Methode | Pfad | Handler | Erfolg | Antwort |
+|---|---|---|---|---|
+| GET | `/api/words` | `handleWords` | 200 | Liste aller Vokale samt Wörtern und Wortarten (`[]vowelData`) |
+| GET | `/api/vowels` | `handleVowels` | 200 | Übersicht ohne Wörter (`[]vowelInfo`) |
+| GET | `/api/vowels/{id}` | `handleVowel(false)` | 200 | ein Vokal (`vowelInfo`) |
+| GET | `/api/vowels/{id}/words` | `handleVowel(true)` | 200 | Wörter eines Vokals (`[]string`) |
+| alle | `/api/` (Rest) | `handleAPIFallback` | – | 404 oder 405 als JSON-Fehler |
+| alle | `/` | `http.FileServer("web")` | 200 | Dateien aus `web/` |
+| GET | `/agent` (Port 8001, `main.go agent`) | `websocket.Server{Handshake: checkOrigin, Handler: session}` | 101 | WebSocket, Protokoll in `json_serialization.md`; fremder Origin → 403 |
+
+`{id}` ist eine Vokal-ID aus `aeiouäöü` in Dateinamen-Form: `a`, `e`, `i`, `o`, `u`, `ae`, `oe`, `ue`.
+
+## Regeln für Routen
+
+1. **Registrierung nur in `serve()`**, über `http.NewServeMux` mit Methode im Muster: `mux.HandleFunc("GET /api/...", ...)`.
+2. **Nur Substantive im Pfad**, keine Verben. Also `/api/vowels/{id}/words`, nicht `/api/getWords`.
+3. **Plural für Sammlungen** (`vowels`), die ID als Pfadteil, nicht als Query-Parameter.
+4. **Nur GET.** Die API ist nur zum Lesen da. POST, PUT oder DELETE kommen nur mit Zustimmung dazu.
+5. **Der Fallback `/api/` bleibt als letzte Route bestehen.** Er sorgt dafür, dass auch unbekannte Pfade JSON zurückgeben und kein Text-404.
+6. **`/` ohne Methode registrieren.** `GET /` würde mit dem Fallback `/api/` kollidieren (Panic beim Start).
+7. **Eine neue Route** braucht drei Dinge zugleich: einen Eintrag in dieser Tabelle, eine Funktion in `web/api.js` und einen Test mit `curl`.
+
+## Aufbau eines Handlers
+
+Jeder Handler hat dieselben vier Schritte, in dieser Reihenfolge:
+
+1. **Eingabe prüfen:** z. B. `r.PathValue("id")` mit `vowelByID` auflösen. Ist die Eingabe ungültig, folgt sofort `writeError` mit 4xx und `return`.
+2. **Daten holen:** nur über Funktionen der Datenebene (`loadVowel`, `loadAll`). Bei einem Fehler folgt `writeError` mit 500 und `return`.
+3. **Antwort formen:** auf den Typ zuschneiden, der in der Tabelle steht.
+4. **Senden:** nur über `writeJSON`.
+
+```go
+func handleExample(w http.ResponseWriter, r *http.Request) {
+	v, ok := vowelByID(r.PathValue("id")) // 1
+	if !ok {
+		writeError(w, http.StatusNotFound, "unknown vowel id")
+		return
+	}
+	d, err := loadVowel(v) // 2
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "list not readable, run the generator first")
+		return
+	}
+	writeJSON(w, http.StatusOK, d.vowelInfo) // 3 + 4
+}
+```
+
+## Statuscodes
+
+| Code | Wann |
+|---|---|
+| 200 | Erfolg |
+| 400 | Eingabe hat ein falsches Format (z. B. ein Query-Parameter, der keine Zahl ist) |
+| 404 | Unbekannte Vokal-ID oder unbekannter Pfad |
+| 405 | Falsche Methode |
+| 500 | Liste nicht lesbar, JSON kaputt, Marshalling fehlgeschlagen |
+
+Weitere Codes kommen nur mit Zustimmung dazu.
