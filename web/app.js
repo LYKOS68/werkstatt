@@ -213,7 +213,12 @@ const onAgentMessage = m => {
 
 const agent = connectAgent({
   onMessage: onAgentMessage,
-  onState: s => { setChatState(s === 'open' ? 'open' : 'closed', s === 'open' ? 'bereit' : 'getrennt'); cancelBtn.hidden = true },
+  onState: s => {
+    const label = { open: 'bereit', closed: 'getrennt · Bridge aus oder Token falsch', notoken: 'kein Token' }[s]
+    setChatState(s === 'open' ? 'open' : 'closed', label)
+    if (s === 'notoken') addEntry('stderr', 'Kein Token: den Link mit #token= aus der Ausgabe von „go run main.go agent“ einmal öffnen')
+    cancelBtn.hidden = true
+  },
 })
 
 // sendChat: "/lies <pfad>" reads a file, everything else is a prompt for the selected backend.

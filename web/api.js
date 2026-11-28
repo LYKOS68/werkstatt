@@ -21,11 +21,16 @@ const agentToken = () => {
   } catch { return m?.[1] ?? '' }
 }
 
+// A token pasted into an open tab only changes the hash, which does not rerun this module.
+addEventListener('hashchange', () => /token=/.test(location.hash) && location.reload())
+
 // connectAgent opens the chat socket to the dev agent (main.go agent, port 8001) and reconnects every 2 s.
-// onMessage gets each JSON message, onState 'open' or 'closed'; send returns false while disconnected.
+// onMessage gets each JSON message, onState 'open', 'closed' or 'notoken'; send returns false while disconnected.
+// Without a token the bridge would refuse every handshake, so it does not even try and says why.
 export const connectAgent = ({ onMessage, onState }) => {
   let ws = null
   const token = agentToken()
+  if (!token) { onState('notoken'); return { send: () => false } }
   const open = () => {
     ws = new WebSocket(`ws://${location.hostname}:8001/agent?token=${encodeURIComponent(token)}`)
     ws.onopen = () => onState('open')

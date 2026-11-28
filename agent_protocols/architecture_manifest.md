@@ -172,6 +172,7 @@ Entwicklungsbetrieb (3 Terminals):
 | 2026-11-28 | Live-Reload (Air, Browser-Sync); Agent-Bridge `devagent` mit `x/net/websocket`; Chat in `web/`; §6 Komponentenstatus |
 | 2026-11-28 | Chat-Panel: einklappen, maximieren, Größe per Griff (Pointer Events, touchfähig); `Cache-Control: no-cache` für `web/` |
 | 2026-11-28 | Kopfnavigation: Vokal-Sprung ohne a/e/i/o in `web/app.js` |
+| 2026-11-28 | Chat: Status `kein Token` statt stiller Trennung; Token aus `#token=` auch im offenen Tab (`hashchange`) |
 | 2026-11-28 | `session_guide.md`: Eingabenbudget (5 normal, max. 7; Planung ≤ 2; 1 Eingabe = 1 Phase = 1 Commit) |
 | 2026-11-28 | Skill `session_guide.md` (Ladeschritt 1b): Sitzung in Plan + Leitfaden, Phasen, Aufgabengrößen, Kurzschritte; §3-Ausnahme für Plan und Rückmeldung |
 | 2026-11-28 | Windows-Pfade in `AGENTS.md`, `LOCK_CONTRACT.md`, `readme`, `kanal.md` durch relative Pfade ersetzt (PC + Handy) |
@@ -189,7 +190,7 @@ Entwicklungsbetrieb (3 Terminals):
 | REST-API | `main.go` (`serve`) | fertig | curl |
 | Kanten-Logik, Anker, Slots, Linienstile | `web/canvas.js`, `web/index.html`, `web/style.css` | fertig, Slots ohne Browsercheck | `node --check`; Headless-Browser für Alt-Kanten: verbinden, lösen, umhängen, Reload |
 | Wortart-Filter, Statusanzeigen | `web/app.js` | fertig | Headless-Browser |
-| Agent-Chat | `web/app.js`, `web/api.js` | fertig | Headless-Browser über Browser-Sync |
+| Agent-Chat | `web/app.js`, `web/api.js` | fertig | Headless-Browser: ohne Token, `#token=` im offenen Tab, Reload, falsches Token |
 | Chat-Panel (einklappen, maximieren, Größe) | `web/app.js`, `web/style.css` | fertig | Desktop + Touch, Zustand nach Reload |
 | Agent-Bridge | `devagent/devagent.go` | fertig | claude, opencode, agy; Origin-Sperre 403; Token: ohne/falsch 403, richtig 101 (curl); `/lies` + `docs/`-Sperre |
 | Live-Reload | `.air.toml`, Browser-Sync | fertig | Air-Neustart bei `*.go`, CSS-Injektion |
