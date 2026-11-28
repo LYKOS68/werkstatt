@@ -255,16 +255,22 @@ type LogRecord struct {
 
 // JSONLogger writes one JSON record per line to a concurrency-safe writer.
 type JSONLogger struct {
-	mu sync.Mutex
-	w  interface{ Write([]byte) (int, error) }
+	mu    sync.Mutex
+	w     interface{ Write([]byte) (int, error) }
+	runID string
 }
 
 // NewJSONLogger creates a JSON-lines logger. The writer is typically os.Stdout or a file.
 func NewJSONLogger(w interface{ Write([]byte) (int, error) }) *JSONLogger {
+	return NewJSONLoggerWithRunID(w, "")
+}
+
+// NewJSONLoggerWithRunID creates a JSON-lines logger with a stable pipeline run identifier.
+func NewJSONLoggerWithRunID(w interface{ Write([]byte) (int, error) }, runID string) *JSONLogger {
 	if w == nil {
 		panic("logger writer must not be nil")
 	}
-	return &JSONLogger{w: w}
+	return &JSONLogger{w: w, runID: runID}
 }
 
 // Log serializes each event into one JSON line; write errors are intentionally returned by LogErr.
