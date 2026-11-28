@@ -27,8 +27,8 @@ RUN_ID="${GITHUB_RUN_ID:-local-$(date -u +%Y%m%dT%H%M%SZ)}"
 LOG_DIR="${LOG_DIR:-$ROOT/.pipeline-logs}"
 mkdir -p "$LOG_DIR"
 command -v go >/dev/null 2>&1 || { echo "ERROR: go toolchain missing" >&2; exit 127; }
-command -v python3 >/dev/null 2>&1 || { echo "ERROR: python3 missing (used for JSON log encoding)" >&2; exit 127; }
-LOG_FILE="$LOG_DIR/run-$RUN_ID.jsonl"
+
+LOG_FILE="$LOG_DIR/run-$RUN_ID.log"
 CONSOLE_FILE="$LOG_DIR/console-$RUN_ID.log"
 SUMMARY_FILE="$LOG_DIR/summary-$RUN_ID.md"
 : > "$LOG_FILE"
@@ -36,20 +36,9 @@ SUMMARY_FILE="$LOG_DIR/summary-$RUN_ID.md"
 
 log() {
   local level="$1" component="$2" event="$3" message="$4"
-  shift 4
-  python3 - "$LOG_FILE" "$RUN_ID" "$level" "$component" "$event" "$message" <<'PY'
-import datetime, json, pathlib, sys
-path, run_id, level, component, event, message = sys.argv[1:]
-record = {
-    "time": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-    "level": level, "run_id": run_id, "component": component,
-    "event": event, "message": message,
-}
-with pathlib.Path(path).open("a", encoding="utf-8") as stream:
-    stream.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\\n")
-PY
-  printf '%s level=%s component=%s event=%s message=%s\\n' \
-    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$level" "$component" "$event" "$message" | tee -a "$CONSOLE_FILE"
+  printf '%s level=%s run_id=%s component=%s event=%s message=%s\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$level" "$RUN_ID" "$component" "$event" "$message" \
+    | tee -a "$LOG_FILE" "$CONSOLE_FILE"
 }
 
 run_step() {
