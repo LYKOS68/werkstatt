@@ -71,3 +71,41 @@ Die Implementierung enthält vier wiederverwendbare Mechaniken:
 - Kein GUI-Framework, kein Renderer und keine Fensterverwaltung.
 - Kein Ringpuffer für Prozess-stdout/stderr ohne ausdrückliche Produktanforderung.
 - Keine Änderung an REST-Routen, JSON-Verträgen, Agent-Token oder CLI-Berechtigungen.
+
+## 7. Zusätzliche MyOS-Vorlagenmuster: Build, Log und Profiler
+
+Die gelieferten MyOS-Dateien enthalten **keine Python-Dateien**. Das Makefile referenziert optionale Skripte unter `tools/` (unter anderem `myos_build_id.py`, `sdk_app_hygiene.py`, `riscv64_sdk_abi.py`), die im ZIP nicht enthalten sind. Deren Innenlogik wird daher nicht rekonstruiert oder kopiert. Übertragbar sind nur die sichtbaren Aufrufverträge und die umgebenden Mechanismen.
+
+| Quellmuster | Beobachtbares Verhalten im MyOS-Archiv | Werkstatt-Übertragung |
+|---|---|---|
+| Build-ID-Fallback | `MYOS_BUILD_LABEL` ruft `tools/myos_build_id.py --root . --print-label` auf, wenn vorhanden; sonst `v1256-source-only` | Git-SHA + Go-Version + Buildzeit als Build-Metadaten; fallback auf Versions-/SHA-Wert |
+| Opt-in Gates | `MYOS_ENABLE_GATES`, `MYOS_ENABLE_SMOKE`, `MYOS_ENABLE_CONFORMANCE`, `MYOS_ENABLE_VERIFICATION` sind standardmäßig 0 | CI prüft immer Format, Vet, Build und Tests; teurere Zusatzgates als explizite Jobs/Workflow-Inputs |
+| Missing-tool failure | Gate meldet `ERROR: missing ...` und beendet mit Exitcode 2, wenn Gate aktiv, Pflichtskript aber fehlt | Fehlende konfigurierte Pipeline-Komponente als Buildfehler behandeln; nicht still überspringen |
+| Status-Transparenz | `optional-status` druckt Pfade, Präsenz und aktivierte Gates | Pipeline-Preflight gibt strukturierte Key-Value-Zeilen und eine abschließende Statuszusammenfassung aus |
+| Launcher-Vertrag | `run.sh` nutzt `set -euo pipefail`, unterstützt `--rebuild`, `--no-build`, `--build-only`, `--sdk-selftest`, `--smoke` | Go-Task-Kommandos mit Fail-fast-Semantik; dieselben Ziele lokal und in CI |
+| Ressourcenparallelität | `nproc_safe` priorisiert `nproc`, danach `getconf`, sonst Fallback 4 | Go-Test/build parallelism nur über explizite CI-/CLI-Einstellung, nie blind unbounded |
+| Passive Feature-Auditlogs | `gpu_features_log.c` schreibt timestamp-/PID-individuelle Logdatei und aktualisiert zusätzlich `gpu_features_latest.log` | Go-Logger mit Run-ID, UTC-Zeit, Level, Component, Event, Key-Value-Feldern und optionalem latest pointer |
+| Log-Verzeichnis-Fallback | `MYOS_LOG_DIR`, Default `logs`, bei Fehler `/tmp/myos_logs` | konfigurierbares Logziel; im CI stdout/stderr als Primärziel, Datei nur zusätzlich |
+| Zusammenfassende Auditfelder | Schlüsselpräfixe `summary.*`, `fatal.*`, plus `system.*`, `process.*`, `drm.*`, `egl.*`, `gl.*` | Namespaced Logfelder und abschließendes Pipeline Summary mit pass/fail |
+| Profiling | `_FRAME_PROFILER_AUDIT` sammelt Total/Average/Max/Last-Zeiten, Zähler und Prozentwerte | Go-Timer/Histogramme oder strukturierte Duration-Felder; EWMA nur bei konkretem Bedarf |
+| EWMA | `(old*7 + sample)/8` für laufende Durchschnittswerte | optional geglättete Laufzeitindikatoren; Rohwerte und Maxima nicht verlieren |
+| HUD/Log-Darstellung | getrennte Formatierer `_FrameProfilerFormatHud` und `_FrameProfilerFormatLog` | internes Telemetriemodell getrennt von Ausgabeformaten; JSON-Log und Markdown-Bericht aus gleichen Daten |
+| Dokumentationsautomation | In der ZIP wurde kein Markdown-Generator-Python-Skript gefunden | Neue Go- oder CI-Pipeline aus Repo-eigenen Quellen aufbauen; nicht behaupten, dieses Muster aus nicht enthaltenen Skripten extrahiert zu haben |
+
+### Pipeline-Ziel für Werkstatt
+
+1. **Preflight:** Go-Version, Git-SHA, Branch und verfügbare Tools erfassen; Pflicht-Tool fehlt → klarer Fehler.
+2. **Build:** `gofmt`, `go vet ./...`, `go test ./...`, `go build ./...` in fester Reihenfolge.
+3. **Erweiterte Gates:** `go test -race ./...` sowie optionale Benchmark-/Coverage-Jobs getrennt schalten.
+4. **Build-Metadaten:** einen Build-Info-Wert zur Compile-Zeit setzen und als CI-Artefakt/Release-Metadatum speichern.
+5. **Log-Schema:** eine Zeile pro Ereignis, vorzugsweise JSON; Pflichtfelder `time`, `level`, `run_id`, `component`, `event`, `message`; Fehler zusätzlich mit `error`.
+6. **Run-Summary:** Build-ID, Commit, Dauer pro Schritt, Ergebnis, Testanzahl und Artefaktpfade aggregieren.
+7. **Markdown-Bericht:** aus derselben maschinenlesbaren Run-Summary generieren; keine zweite unabhängige Datenquelle.
+8. **Archivierung:** CI-Artefakte nach Run-ID ablegen; keine dauerhafte Abhängigkeit von einem überschreibbaren `latest`-Log.
+
+### Operative Extraktionsregel für weitere MyOS-Werkzeuge
+
+- Zuerst ZIP-Dateiliste nach `*.py`, `*.sh`, `Makefile`, `*.mk`, `*.yml`, `*.yaml`, `*.md` durchsuchen.
+- Nur tatsächlich vorhandene Dateien lesen.
+- In Makefile-Befehle referenzierte, aber fehlende Skripte als **nicht enthalten** markieren.
+- Daten-/Produktdateien aus MyOS nicht kopieren; nur Build-Verträge, Log-Schema-Prinzipien, Messmethoden und Dokumentationsmechaniken abstrakt nachbilden.
