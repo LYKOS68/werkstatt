@@ -17,7 +17,7 @@ Fremdabhängigkeiten (freigegeben, Prime Directive Regel 2):
 ```
 main.go                                   package main
 ├── Standardbibliothek: bufio, bytes, encoding/json, io/fs, net/http, os, path/filepath, strings, unicode
-├── api.go                                  package main, HTTP-Ebene Bestand: handleList/Get/Create/Update/Delete[T], readBody, writeStoreError; Routen in newMux (main.go); withErrorLog (Fehlerprotokoll, Ringpuffer, Session-Snapshot)
+├── api.go                                  package main, HTTP-Ebene Bestand: handleList/Get/Create/Update/Delete[T], readBody, writeStoreError; Routen in newMux (main.go); withErrorLog (5xx/Panic → errlog, Ringpuffer `recent`, Context-Carrier `errorNote`)
 │   └── api_test.go                       go test: echter Router über httptest, alle Bestand-Routen, Statuscodes, Header
 ├── store.go                                package main, Datenebene Bestand: InventoryItem, LyricProject, KanbanTask, table[T] (CRUD, filter, RWMutex, atomares Schreiben), KANON-Adresse aus LYKOS68/ZTI2
 │   ├── Standardbibliothek: encoding/json, errors, fmt, io/fs, os, path/filepath, slices, sync
@@ -25,10 +25,16 @@ main.go                                   package main
 ├── agent_protocols/go_expert/capabilities   package capabilities
 │   └── sorting_algorithm.go
 │       └── Standardbibliothek: encoding/json, errors, sort, unicode/utf8
+├── errlog                                   package errlog, gemeinsam für serve und agent (zweites Programm, architecture_standards §7)
+│   ├── errlog.go                            Entry, Snapshot, Ring, Take, Stack, Append (O_APPEND, eine Zeile = ein Write)
+│   │   └── Standardbibliothek: encoding/json, fmt, log, os, path/filepath, runtime, sync, time
+│   └── errlog_test.go                       Ring, Payload-Kürzung, Stack, 8 Goroutinen, 2 Prozesse gleichzeitig
 └── devagent                                 package devagent (nur Entwicklung, Modus agent)
-    └── devagent.go                          WebSocket-Handler, Agent-Token, Backend-Aliase, Auto-Routing, Snapshot, Build-Check
-        ├── golang.org/x/net/websocket
-        └── externe CLIs: claude, opencode, agy
+    ├── devagent.go                          WebSocket-Handler, Agent-Token, Backend-Aliase, Auto-Routing, Snapshot, Build-Check, logRun → errlog
+    │   ├── golang.org/x/net/websocket
+    │   ├── errlog
+    │   └── externe CLIs: claude, opencode, agy
+    └── devagent_test.go                     echter WebSocket: CLI-Exit ≠ 0 und Startfehler landen in errors.jsonl
 
 .air.toml               Air: Rebuild + Neustart von serve bei *.go-Änderungen
 opencode.json           Instruction-Bündel: Reihenfolge der Ladeschritte (Quelle für §2)
@@ -117,7 +123,7 @@ Entwicklungsbetrieb (3 Terminals):
 | `docs/word_classes.json` | Wortarten je Wort | lesen + schreiben | verboten |
 | `docs/lyrics/*.txt` | Textquellen des Generators | lesen | verboten |
 | `docs/*.md` | Entwürfe, Sammlungen | nur bei explizitem Ordner-Argument | verboten |
-| `data/errors.jsonl` | Fehlerprotokoll: eine Zeile je 5xx oder Absturz, nicht in git | anhängen (`api.go`, `appendError`) | erlaubt |
+| `data/errors.jsonl` | Fehlerprotokoll von `serve` und `agent`: eine Zeile je 5xx, Absturz oder fehlgeschlagenem Agent-Lauf, nicht in git | anhängen (`errlog.Append`) | erlaubt |
 | `data/inventory.json`, `data/lyrics.json`, `data/kanban.json` | Bestand (`{next_id, records}`), versioniert in git; `data/*.tmp` in `.gitignore` | lesen + schreiben (`store.go`, `storeDir`) | erlaubt |
 
 **Direktive `DOCS_READ_BLOCK`:**
@@ -173,10 +179,10 @@ Entwicklungsbetrieb (3 Terminals):
 | Kanban-Status | `backlog` (Standard), `in_progress`, `done` |
 | Atomares Schreiben | Temp-Datei im selben Ordner, `Sync`, `os.Rename` über die alte Datei; nie halb geschriebene Daten |
 | `next_id` | Zähler je Tabelle; gelöschte IDs werden nie neu vergeben |
-| Fehlerprotokoll | `data/errors.jsonl`, Zeile = `errorEntry` (time, method, path, status, error, panic, payload ≤ 4 KiB, stack, snapshot); nur 5xx und Absturz, 4xx nie |
-| Session-Snapshot | Laufzeitzustand beim Fehler: `uptime_s`, `goroutines`, `heap_bytes`, `recent` (Ringpuffer) |
-| Ringpuffer (`recent`) | Die letzten 32 Anfragen (Methode, Pfad, Status, ms), laufend mitgeschrieben, feste Speichergröße |
-| Context-Carrier (`errorNote`) | Wert im Request-Kontext; die Fehlerstelle legt Ursache und Stack ab, `withErrorLog` schreibt sie |
+| Fehlerprotokoll | `data/errors.jsonl`, Zeile = `errlog.Entry` (time, source `web`/`agent`, method, path, status, error, panic, context, payload ≤ 4 KiB, output, stack, snapshot); web: nur 5xx und Absturz, 4xx nie; agent: Lauf `failed` (Bundle, Start, Exit ≠ 0) und Absturz, abgelehnte Eingaben nie |
+| Session-Snapshot | Laufzeitzustand des schreibenden Prozesses beim Fehler: `uptime_s`, `goroutines`, `heap_bytes`, `recent` (Ringpuffer) |
+| Ringpuffer (`recent`) | `errlog.Ring`, je Prozess die letzten 32 Ereignisse (`what`, `result`, `ms`): web = Anfragen, agent = Läufe und `read`; feste Speichergröße |
+| Context-Carrier | web: `errorNote` im Request-Kontext (Ursache + Stack der Fehlerstelle); agent: `runState` je Lauf (Backend, letzte 20 Ausgabezeilen) |
 | KANON-Positionsmodell | Aus LYKOS68/ZTI2 `Main.go`, englisch: Layer `Object` (State, Transformation, Information, SyncPoint), `Operator` (Alpha identify, Bravo generate, Charlie validate, Delta integrate), `Zoom` (Position 0–3, Beschriftung offen) |
 | Address (`Addr`) | 1 Byte `Object<<4 \| Operator<<2 \| Zoom`, 0x00–0x3f; Feld `address` an InventoryItem und LyricProject; ordnet ein, die ID bleibt die Identität |
 
@@ -200,6 +206,7 @@ Entwicklungsbetrieb (3 Terminals):
 | 2026-11-28 | GitHub-`main` (Kanal-Dateien: `AGENTS.md`, `GEMINI.md`, `LOCK_CONTRACT.md`, `kanal.md`, `readme`, `pck/`) eingemischt, ohne gemeinsame Historie; nichts gelöscht |
 | 2026-11-28 | Branch `frontend` auf GitHub; `.gitignore` (Binary `werkstatt`); Agent-Token für `/agent` (`handshake`, `loadToken`, `web/api.js`); Zielstruktur der Module (§1) |
 | 2026-11-28 | `store.go`: Datenebene Bestand (InventoryItem, LyricProject, KanbanTask), generische `table[T]` mit list/get/create/update/remove, Mutex, atomares Schreiben nach `data/`; noch keine Routen |
+| 2026-11-28 | Package `errlog` (gemeinsam für serve und agent); Agent-Bridge schreibt fehlgeschlagene Läufe und Abstürze mit Prompt, Ausgabe-Ende, Kontext und Snapshot; Panic im Lauf beendet die Bridge nicht mehr; `read` liefert Ergebnis für den Ring |
 | 2026-11-28 | Fehlerprotokoll `data/errors.jsonl` (`.gitignore`): `withErrorLog` um den Router, Panic → JSON 500, Stack per `runtime.Callers` an der Fehlerstelle, Payload, Session-Snapshot mit Ringpuffer; `writeStoreError(w, r, err)` |
 | 2026-11-28 | Bestand-API: 15 Routen (`/api/inventory`, `/api/lyrics`, `/api/tasks`; GET, POST 201, PUT, DELETE 204) in `api.go`, Router in `newMux()`, `api_test.go`, `web/api.js` `crud`; Fallback „method not allowed“; Startbefehl `go run .` |
 | 2026-11-28 | `store.go`: `table.dir` (Tests im Temp-Ordner), `next_id` wird beim Laden gegen die höchste ID repariert, Edge Cases im Code dokumentiert; `store_test.go` mit 11 Tests |
@@ -214,7 +221,7 @@ Entwicklungsbetrieb (3 Terminals):
 | Generator + Sortierung | `main.go`, `sorting_algorithm.go` | fertig | 2 Läufe identisch |
 | Wortarten | `main.go` (`markClass`, `classify`) | fertig, heuristisch | Verteilung per API |
 | REST-API | `main.go` (`newMux`, `serve`) | fertig | curl |
-| Fehlerprotokoll | `api.go` (`withErrorLog`) | fertig, nur Webserver (nicht Agent-Bridge) | `go test`: TestErrorLog (500 + Panic geloggt, 404/400 nicht, Payload gekürzt, Snapshot), TestRingWraps |
+| Fehlerprotokoll | `errlog/errlog.go`, `api.go` (`withErrorLog`), `devagent.go` (`logRun`) | fertig für serve und agent | `go test ./...`: TestErrorLog, errlog (2 Prozesse × 300 Zeilen ohne Vermischung), TestRunErrorsLogged (echter WebSocket) |
 | Bestand-API | `api.go`, `web/api.js` | fertig, ohne UI | `go test` (TestAPI, 25 Anfragen über httptest); curl gegen `go run . serve`: 24/24 Statuscodes, `Location`, alte Routen unverändert |
 | Kanten-Logik, Anker, Slots, Linienstile | `web/canvas.js`, `web/index.html`, `web/style.css` | fertig, Slots ohne Browsercheck | `node --check`; Headless-Browser für Alt-Kanten: verbinden, lösen, umhängen, Reload |
 | Wortart-Filter, Statusanzeigen | `web/app.js` | fertig | Headless-Browser |

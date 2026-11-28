@@ -26,8 +26,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"golang.org/x/net/websocket"
+
+	"github.com/LYKOS68/werkstatt/errlog"
 )
 
 // backend is one CLI alias; use tells the chat what it is meant for.
@@ -131,6 +134,51 @@ func (c *conn) send(m outMsg) {
 }
 
 func (c *conn) fail(text string) { c.send(outMsg{Type: "error", Text: text}) }
+
+// recent records every run and read of this bridge process (session snapshot), 32 entries in fixed memory.
+var recent = errlog.NewRing(32)
+
+// tailSize is how many output lines a failed run keeps for the log; the end of stderr usually names the cause.
+const tailSize = 20
+
+// runState is the context carrier of one CLI run: pipe writes the output tail, the error log reads it.
+// mu guards tail, since stdout and stderr are read by two goroutines.
+type runState struct {
+	mu      sync.Mutex
+	backend string
+	tail    []string
+}
+
+func (rs *runState) keep(line string) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if len(line) > 300 {
+		line = line[:300]
+	}
+	rs.tail = append(rs.tail, line)
+	if len(rs.tail) > tailSize {
+		rs.tail = rs.tail[len(rs.tail)-tailSize:]
+	}
+}
+
+// logRun writes one failed or crashed run to data/errors.jsonl. The prompt goes in as payload,
+// the agent token never does. withStack is for unexpected failures (start, bundle, panic);
+// a CLI that exits non-zero is an external failure, its output tail says more than our stack.
+func logRun(m inMsg, rs *runState, state string, cause string, stack []string, panicked bool) {
+	rs.mu.Lock()
+	tail := append([]string{}, rs.tail...)
+	rs.mu.Unlock()
+	claudeSession.Lock()
+	sid := claudeSession.id
+	claudeSession.Unlock()
+	e := errlog.Entry{
+		Source: "agent", Error: cause, Panic: panicked, Output: tail, Stack: stack,
+		Context:  map[string]string{"type": m.Type, "backend": rs.backend, "state": state, "claude_session": sid, "prompt_chars": fmt.Sprint(len(m.Text))},
+		Snapshot: errlog.Take(recent),
+	}
+	e.SetPayload([]byte(m.Text))
+	errlog.Append(e)
+}
 
 // Serve starts the agent bridge; addr should be a loopback address. A broken bundle stops the start.
 func Serve(addr string) error {
@@ -243,12 +291,20 @@ func session(ws *websocket.Conn) {
 			go func() {
 				defer running.Store(false)
 				defer stop()
+				// A panic in a run would otherwise kill the whole bridge and every open chat.
+				defer func() {
+					if v := recover(); v != nil {
+						logRun(m, &runState{backend: m.Backend}, "panic", fmt.Sprint(v), errlog.Stack(1), true)
+						c.send(outMsg{Type: "status", Backend: m.Backend, State: "failed", Text: "internal error"})
+					}
+				}()
 				c.run(ctx, m)
 			}()
 		case "cancel":
 			cancel()
 		case "read":
-			c.read(m.Path)
+			begin := time.Now()
+			recent.Add(begin, "read "+m.Path, c.read(m.Path))
 		default:
 			c.fail("unknown message type")
 		}
@@ -308,8 +364,11 @@ func (c *conn) run(ctx context.Context, m inMsg) {
 		c.fail(fmt.Sprintf("backend %q not available", name))
 		return
 	}
+	begin, rs := time.Now(), &runState{backend: name}
 	system, err := bundle()
 	if err != nil {
+		logRun(m, rs, "failed", "INIT_FAILED: "+err.Error(), errlog.Stack(0), false)
+		recent.Add(begin, "prompt "+name, "failed")
 		c.send(outMsg{Type: "status", Backend: name, State: "failed", Text: "INIT_FAILED: " + err.Error()})
 		return
 	}
@@ -321,13 +380,15 @@ func (c *conn) run(ctx context.Context, m inMsg) {
 	stdout, _ := cmd.StdoutPipe()
 	stderr, _ := cmd.StderrPipe()
 	if err := cmd.Start(); err != nil {
+		logRun(m, rs, "failed", "start: "+err.Error(), errlog.Stack(0), false)
+		recent.Add(begin, "prompt "+name, "failed")
 		c.send(outMsg{Type: "status", Backend: name, State: "failed", Text: err.Error()})
 		return
 	}
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go c.pipe(&wg, "stdout", stdout)
-	go c.pipe(&wg, "stderr", stderr)
+	go c.pipe(&wg, rs, "stdout", stdout)
+	go c.pipe(&wg, rs, "stderr", stderr)
 	wg.Wait()
 	err = cmd.Wait()
 	state := "done"
@@ -336,7 +397,9 @@ func (c *conn) run(ctx context.Context, m inMsg) {
 		state = "cancelled"
 	case err != nil:
 		state = "failed"
+		logRun(m, rs, state, "exit: "+err.Error(), nil, false)
 	}
+	recent.Add(begin, "prompt "+name, state)
 	c.send(outMsg{Type: "status", Backend: name, State: state})
 	c.report(before)
 }
@@ -344,12 +407,13 @@ func (c *conn) run(ctx context.Context, m inMsg) {
 // ansi matches terminal color and cursor codes, which some CLIs print even without a TTY.
 var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
 
-func (c *conn) pipe(wg *sync.WaitGroup, stream string, r io.Reader) {
+func (c *conn) pipe(wg *sync.WaitGroup, rs *runState, stream string, r io.Reader) {
 	defer wg.Done()
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for sc.Scan() {
 		if line := ansi.ReplaceAllString(sc.Text(), ""); strings.TrimSpace(line) != "" {
+			rs.keep(line)
 			c.send(outMsg{Type: "output", Stream: stream, Text: line})
 		}
 	}
@@ -394,24 +458,26 @@ func (c *conn) report(before map[string]string) {
 }
 
 // read returns one repo file; docs/ stays closed (DOCS_READ_BLOCK in the manifest), as do .git and paths outside.
-func (c *conn) read(p string) {
+// The result ("ok", "denied", "unreadable") goes into the session ring; refusals are expected and not logged as errors.
+func (c *conn) read(p string) string {
 	clean := filepath.Clean(p)
 	if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") ||
 		clean == "docs" || strings.HasPrefix(clean, "docs/") || strings.HasPrefix(clean, ".git") {
 		c.fail("path not allowed")
-		return
+		return "denied"
 	}
 	info, err := os.Stat(clean)
 	if err != nil || info.IsDir() || info.Size() > 200*1024 {
 		c.fail("file not readable or larger than 200 KB")
-		return
+		return "unreadable"
 	}
 	data, err := os.ReadFile(clean)
 	if err != nil {
 		c.fail("file not readable")
-		return
+		return "unreadable"
 	}
 	c.send(outMsg{Type: "file", Path: clean, Text: string(data)})
+	return "ok"
 }
 
 func newUUID() string {

@@ -10,7 +10,7 @@ Ladeschritt 3. Hier wird festgelegt, wie HTTP-Handler und Datenmodell sauber get
 | **Daten** | Listen lesen, Vokale auflösen; Bestand verwalten | `loadVowel`, `loadAll`, `readClasses`, `groupClasses`, `vowelByID`, Typen `vowelInfo`, `vowelData`, `wordClasses`; in `store.go`: `table[T]`, `InventoryItem`, `LyricProject`, `KanbanTask` | `os`, `encoding/json`, `sync` |
 | **Generator** | Wörterbuch und Lyrics einlesen, Listen sortiert schreiben | `loadDictionary`, `markClass`, `classify`, `loadLists`, `scanText`, `add`, `nucleus`, `main` | `os`, `bufio`, `unicode`, `capabilities.SortWords` |
 
-| **Dev-Agent** | Chat-Befehle an CLIs weiterreichen | `devagent` (eigenes Package, eigener Prozess, Port 8001) | `os/exec`, `x/net/websocket`; keine Funktionen aus `main.go` |
+| **Dev-Agent** | Chat-Befehle an CLIs weiterreichen | `devagent` (eigenes Package, eigener Prozess, Port 8001) | `os/exec`, `x/net/websocket`, `errlog`; keine Funktionen aus `main.go` |
 
 Die Abhängigkeit geht nur in eine Richtung: **HTTP → Daten**. Der Generator ist getrennt und schreibt nur Dateien, die die Datenebene später liest.
 
