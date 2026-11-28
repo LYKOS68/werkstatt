@@ -8,6 +8,7 @@ package capabilities
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -117,8 +118,8 @@ func (c *SnapshotCell[T]) Load() *T {
 	return c.value.Load()
 }
 
-// Update serializes read-modify-publish operations and publishes a new snapshot.
-// The callback must return a fresh value and must not retain mutable aliases to it.
+// SnapshotStore serializes read-modify-publish operations and publishes new snapshots.
+// Update callbacks must return a fresh value and must not retain mutable aliases to it.
 type SnapshotStore[T any] struct {
 	mu    sync.Mutex
 	value atomic.Pointer[T]
@@ -257,17 +258,17 @@ type LogRecord struct {
 // JSONLogger writes one JSON record per line to a concurrency-safe writer.
 type JSONLogger struct {
 	mu    sync.Mutex
-	w     interface{ Write([]byte) (int, error) }
+	w     io.Writer
 	runID string
 }
 
 // NewJSONLogger creates a JSON-lines logger. The writer is typically os.Stdout or a file.
-func NewJSONLogger(w interface{ Write([]byte) (int, error) }) *JSONLogger {
+func NewJSONLogger(w io.Writer) *JSONLogger {
 	return NewJSONLoggerWithRunID(w, "")
 }
 
 // NewJSONLoggerWithRunID creates a JSON-lines logger with a stable pipeline run identifier.
-func NewJSONLoggerWithRunID(w interface{ Write([]byte) (int, error) }, runID string) *JSONLogger {
+func NewJSONLoggerWithRunID(w io.Writer, runID string) *JSONLogger {
 	if w == nil {
 		panic("logger writer must not be nil")
 	}
