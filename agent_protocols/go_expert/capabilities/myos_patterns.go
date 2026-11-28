@@ -269,7 +269,9 @@ func NewJSONLogger(w interface{ Write([]byte) (int, error) }) *JSONLogger {
 
 // Log serializes each event into one JSON line; write errors are intentionally returned by LogErr.
 func (l *JSONLogger) Log(level, component, event, message string, fields map[string]any) {
-	_ = l.LogErr(level, component, event, message, fields)
+	if err := l.LogErr(level, component, event, message, fields); err != nil {
+		// LogErr is available when callers need to handle serialization or writer failures.
+	}
 }
 
 // LogErr writes one event and returns encoding or writer failures.
