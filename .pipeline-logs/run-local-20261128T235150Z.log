@@ -1,0 +1,4 @@
+2026-11-28T23:51:50Z level=info run_id=local-20261128T235150Z component=pipeline event=run_started message=commit=5341c80e3057 branch=frontend go=go version go1.24.4 linux/arm64
+2026-11-28T23:51:50Z level=info run_id=local-20261128T235150Z component=pipeline event=step_started message=lint
+2026-11-28T23:51:51Z level=info run_id=local-20261128T235150Z component=pipeline event=step_passed message=lint duration_seconds=1
+2026-11-28T23:51:51Z level=info run_id=local-20261128T235150Z component=pipeline event=run_passed message=summary=/root/github/werkstatt/.pipeline-logs/summary-local-20261128T235150Z.md log=/root/github/werkstatt/.pipeline-logs/run-local-20261128T235150Z.log

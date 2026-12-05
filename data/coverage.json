@@ -1,0 +1,37 @@
+{
+  "time": "2026-11-28T20:13:50Z",
+  "packages": [
+    {
+      "name": "github.com/LYKOS68/werkstatt",
+      "has_tests": true,
+      "ok": true,
+      "passed": 13,
+      "failed": 0,
+      "coverage": 46.8
+    },
+    {
+      "name": "github.com/LYKOS68/werkstatt/agent_protocols/go_expert/capabilities",
+      "has_tests": false,
+      "ok": true,
+      "passed": 0,
+      "failed": 0,
+      "coverage": 0
+    },
+    {
+      "name": "github.com/LYKOS68/werkstatt/devagent",
+      "has_tests": true,
+      "ok": true,
+      "passed": 1,
+      "failed": 0,
+      "coverage": 54.4
+    },
+    {
+      "name": "github.com/LYKOS68/werkstatt/errlog",
+      "has_tests": true,
+      "ok": true,
+      "passed": 6,
+      "failed": 0,
+      "coverage": 85.1
+    }
+  ]
+}

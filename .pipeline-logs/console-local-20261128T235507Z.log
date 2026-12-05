@@ -1,0 +1,16 @@
+2026-11-28T23:55:08Z level=info run_id=local-20261128T235507Z component=pipeline event=run_started message=commit=d6e5b2f66267 branch=frontend go=go version go1.24.4 linux/arm64
+2026-11-28T23:55:08Z level=info run_id=local-20261128T235507Z component=pipeline event=step_started message=lint
+2026-11-28T23:55:08Z level=info run_id=local-20261128T235507Z component=pipeline event=step_passed message=lint duration_seconds=0
+2026-11-28T23:55:08Z level=info run_id=local-20261128T235507Z component=formatting event=gofmt_clean message=all Go files formatted
+2026-11-28T23:55:09Z level=info run_id=local-20261128T235507Z component=pipeline event=step_started message=vet
+2026-11-28T23:55:11Z level=info run_id=local-20261128T235507Z component=pipeline event=step_passed message=vet duration_seconds=2
+2026-11-28T23:55:11Z level=info run_id=local-20261128T235507Z component=pipeline event=step_started message=test
+ok  	github.com/LYKOS68/werkstatt	1.986s
+ok  	github.com/LYKOS68/werkstatt/agent_protocols/go_expert/capabilities	0.080s
+ok  	github.com/LYKOS68/werkstatt/devagent	4.297s
+ok  	github.com/LYKOS68/werkstatt/errlog	3.408s
+ok  	github.com/LYKOS68/werkstatt/reimarchiv	0.044s
+2026-11-28T23:55:21Z level=info run_id=local-20261128T235507Z component=pipeline event=step_passed message=test duration_seconds=10
+2026-11-28T23:55:21Z level=info run_id=local-20261128T235507Z component=pipeline event=step_started message=build
+2026-11-28T23:55:25Z level=info run_id=local-20261128T235507Z component=pipeline event=step_passed message=build duration_seconds=4
+2026-11-28T23:55:25Z level=info run_id=local-20261128T235507Z component=pipeline event=run_passed message=summary=/root/github/werkstatt/.pipeline-logs/summary-local-20261128T235507Z.md log=/root/github/werkstatt/.pipeline-logs/run-local-20261128T235507Z.log
