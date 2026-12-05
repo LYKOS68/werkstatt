@@ -18,9 +18,9 @@ const canonKey = key => {
 }
 
 // loadEdges and saveEdges keep user edges per browser; storage may be blocked, so both fail silently.
-const loadEdges = () => {
+const loadEdges = store => {
   try {
-    const list = JSON.parse(localStorage.getItem(STORE)) ?? [], out = []
+    const list = JSON.parse(localStorage.getItem(store)) ?? [], out = []
     for (const e of list) {
       const a = canonKey(e.a), b = canonKey(e.b)
       if (a && b && Object.hasOwn(DASH, e.style)) out.push({ a, b, style: e.style })
@@ -28,9 +28,10 @@ const loadEdges = () => {
     return out
   } catch { return [] }
 }
-const saveEdges = edges => { try { localStorage.setItem(STORE, JSON.stringify(edges)) } catch {} }
+const saveEdges = (store, edges) => { try { localStorage.setItem(store, JSON.stringify(edges)) } catch {} }
 
-export function createCanvas(viewport, world, map) {
+// opts.store names the edge storage, so each canvas keeps its own edges; opts.onMove(el, rect) fires after a window drag.
+export function createCanvas(viewport, world, map, { store = STORE, onMove = () => {} } = {}) {
   const ctx = map.getContext('2d')
   const view = { x: 0, y: 0, k: 1 }
   // wins maps each window element to its world rectangle; drag and drawLinks read it, never the layout.
@@ -42,7 +43,7 @@ export function createCanvas(viewport, world, map) {
   const byId = new Map()
   // slotCounts holds the number of anchors drawn per window side; edges are the source of truth.
   const slotCounts = new Map()
-  let edges = loadEdges(), pending = null, status = 'idle', lineStyle = 'solid', onEdges = () => {}, hovered = null
+  let edges = loadEdges(store), pending = null, status = 'idle', lineStyle = 'solid', onEdges = () => {}, hovered = null
 
   const toWorld = (cx, cy) => ({ x: (cx - view.x) / view.k, y: (cy - view.y) / view.k })
 
@@ -168,7 +169,7 @@ export function createCanvas(viewport, world, map) {
   // emitEdges persists, marks linked anchors and reports { status, count, result } to the app.
   const emitEdges = result => {
     syncSlots()
-    saveEdges(edges)
+    saveEdges(store, edges)
     const linked = new Set(edges.flatMap(e => [e.a, e.b]))
     for (const el of world.querySelectorAll('.anchor')) el.classList.toggle('is-linked', linked.has(anchorKey(el)))
     onEdges({ status, count: edges.length, result })
@@ -297,6 +298,8 @@ export function createCanvas(viewport, world, map) {
     if (anchor && !pending) return startEdge(anchor, e)
     const win = e.target.closest('.win')
     if (win) win.style.zIndex = ++top
+    // Form fields keep their own pointer handling (typing, selecting, clicking).
+    if (e.target.closest('input, textarea, select, button')) return
     if (win && e.target.closest('.win-head')) {
       viewport.setPointerCapture(e.pointerId)
       drag = { el: win, id: e.pointerId, last: e }
@@ -344,7 +347,7 @@ export function createCanvas(viewport, world, map) {
 
   const onPointerUp = e => {
     if (pending && pending.id === e.pointerId) return endEdge(e)
-    if (drag && drag.id === e.pointerId) drag = null
+    if (drag && drag.id === e.pointerId) { onMove(drag.el, wins.get(drag.el)); drag = null }
     pointers.delete(e.pointerId)
     if (!pointers.size) viewport.classList.remove('is-panning')
   }
@@ -376,6 +379,19 @@ export function createCanvas(viewport, world, map) {
       update()
     },
 
+    // remove deletes a window together with every edge on it.
+    remove(el) {
+      const id = el.dataset.id
+      wins.delete(el)
+      byId.delete(id)
+      edges = edges.filter(e => parseKey(e.a).id !== id && parseKey(e.b).id !== id)
+      el.remove()
+      emitEdges('released')
+    },
+
+    // center returns the world point in the middle of the free area, where new windows appear.
+    center() { const a = area(); return toWorld(a.x + a.w / 2, a.y + a.h / 2) },
+
     // onEdges registers the status listener and reports the stored edges once.
     onEdges(fn) { onEdges = fn; emitEdges('loaded') },
     setLineStyle(style) { if (style in DASH) lineStyle = style },
@@ -388,6 +404,7 @@ export function createCanvas(viewport, world, map) {
     // fit shows all windows inside the free area.
     fit() {
       const a = area(), pad = 24, rs = [...wins.values()]
+      if (!rs.length) return animateTo({ x: a.x + a.w / 2, y: a.y + a.h / 2, k: 1 })
       const x0 = Math.min(...rs.map(r => r.x)), y0 = Math.min(...rs.map(r => r.y))
       const x1 = Math.max(...rs.map(r => r.x + r.w)), y1 = Math.max(...rs.map(r => r.y + r.h))
       const k = Math.min(MAX, Math.max(MIN, Math.min((a.w - 2 * pad) / (x1 - x0), (a.h - 2 * pad) / (y1 - y0))))

@@ -9,10 +9,21 @@
 </head>
 <body>
 <header class="bar">
-  <strong class="brand">Einsilber</strong>
-  <input id="q" type="search" placeholder="Reim: Nacht, aus …" autocomplete="off">
-  <nav id="jump" aria-label="Zu Vokal springen"></nav>
-  <nav id="pos" class="seg" aria-label="Wortart"></nav>
+  <strong class="brand">Werkstatt</strong>
+  <nav id="tabs" class="seg" aria-label="Bereich">
+    <button data-tab="rap" aria-pressed="true">Rap</button>
+    <button data-tab="eco" aria-pressed="false">Ökosystem</button>
+  </nav>
+  <input id="q" class="rap-only" type="search" placeholder="Reim: Nacht, aus …" autocomplete="off">
+  <nav id="jump" class="rap-only" aria-label="Zu Vokal springen"></nav>
+  <nav id="pos" class="seg rap-only" aria-label="Wortart"></nav>
+  <div id="eco-bar" class="eco-only">
+    <button data-add="agent"><i class="dot" data-kind="agent"></i>+ Agent</button>
+    <button data-add="skill"><i class="dot" data-kind="skill"></i>+ Skill</button>
+    <button data-add="plugin"><i class="dot" data-kind="plugin"></i>+ Plugin</button>
+    <button id="eco-save" disabled>Sichern</button>
+    <output id="eco-state" aria-live="polite"></output>
+  </div>
   <div class="edges">
     <select id="line-style" aria-label="Linienstil">
       <option value="solid">── durchgezogen</option>
@@ -28,11 +39,26 @@
     <button data-zoom="in" aria-label="Vergrößern">+</button>
   </div>
 </header>
-<div id="viewport">
-  <canvas id="map" aria-hidden="true"></canvas>
-  <div id="world"></div>
+<div id="viewport" class="viewport is-active">
+  <canvas id="map" class="map" aria-hidden="true"></canvas>
+  <div id="world" class="world"></div>
+</div>
+<div id="eco-viewport" class="viewport">
+  <canvas id="eco-map" class="map" aria-hidden="true"></canvas>
+  <div id="eco-world" class="world"></div>
 </div>
 <p id="status">Lade Listen …</p>
+<template id="card-tpl">
+  <article class="win card">
+    <header class="win-head"><i class="dot"></i><span class="card-kind"></span><button class="card-del" title="Karte löschen" aria-label="Karte löschen">×</button></header>
+    <div class="win-body">
+      <input class="card-title" placeholder="Name" aria-label="Name">
+      <textarea class="card-text" placeholder="Beschreibung, Prompt, Notizen …" aria-label="Text"></textarea>
+    </div>
+    <span class="anchor" data-side="top" data-slot="0"></span><span class="anchor" data-side="right" data-slot="0"></span>
+    <span class="anchor" data-side="bottom" data-slot="0"></span><span class="anchor" data-side="left" data-slot="0"></span>
+  </article>
+</template>
 <template id="win-tpl">
   <article class="win">
     <header class="win-head"><span class="win-vowel"></span><span class="win-count"></span></header>
