@@ -40,9 +40,18 @@ var lineBreaks = regexp.MustCompile(`\s*[\r\n]+\s*`)
 func oneLine(s string) string { return lineBreaks.ReplaceAllString(strings.TrimSpace(s), " / ") }
 
 // provider builds the argument list for one CLI; write switches it from plan mode to its edit mode.
+// An empty model leaves the CLI on its own default model.
 type provider struct {
 	bin  string
 	args func(model, prompt string, write bool) []string
+}
+
+// withModel adds "--model m" in front of args when a model was chosen.
+func withModel(m string, args ...string) []string {
+	if m == "" {
+		return args
+	}
+	return append([]string{"--model", m}, args...)
 }
 
 // providers holds the callable CLIs. Cost strategy: OpenCode (opencode/…) and Antigravity are free,
@@ -55,24 +64,28 @@ var providers = map[string]provider{
 		}
 		return []string{"run", "--agent", agent, "-m", m, p}
 	}},
-	"agy": {"agy", func(_, p string, write bool) []string {
+	"agy": {"agy", func(m, p string, write bool) []string {
 		mode := "plan"
 		if write {
 			mode = "accept-edits"
 		}
-		return []string{"--mode", mode, "-p", p}
+		return withModel(m, "--mode", mode, "-p", p)
 	}},
-	"claude": {"claude", func(_, p string, write bool) []string {
+	"claude": {"claude", func(m, p string, write bool) []string {
 		mode := "plan"
 		if write {
 			mode = "acceptEdits"
 		}
-		return []string{"-p", "--permission-mode", mode, p}
+		return withModel(m, "-p", "--permission-mode", mode, p)
 	}},
 }
 
-// modelName accepts provider/model ids only, so a model can never smuggle in a flag.
-var modelName = regexp.MustCompile(`^[\w.-]+/[\w.:-]+$`)
+// claudeModels are the aliases the Claude CLI accepts, cheapest first.
+var claudeModels = []string{"haiku", "sonnet", "opus", "fable"}
+
+// modelName accepts provider/model ids only (OpenCode), plainModel single names (Antigravity, Claude);
+// both start with a letter or digit, so a model can never smuggle in a flag.
+var modelName, plainModel = regexp.MustCompile(`^[\w.-]+/[\w.:-]+$`), regexp.MustCompile(`^[A-Za-z0-9][\w.-]*$`)
 
 // ansi matches terminal color codes; opencodeHead matches its "> plan · model" banner line.
 var ansi, opencodeHead = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`), regexp.MustCompile(`(?m)^> \S+ · .*$`)
@@ -90,7 +103,8 @@ func localOnly(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// handleChatModels lists the OpenCode models that `opencode models` reports (free ones and Hermes).
+// handleChatModels lists the models per CLI: OpenCode and Antigravity from their "models" command,
+// Claude from its fixed aliases. A CLI that fails just gets an empty list (OpenCode keeps Big Pickle).
 func handleChatModels(w http.ResponseWriter, r *http.Request) {
 	if !localOnly(w, r) {
 		return
@@ -107,7 +121,15 @@ func handleChatModels(w http.ResponseWriter, r *http.Request) {
 	if err != nil && len(models) == 0 {
 		models = append(models, defaultModel)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"opencode": models})
+	// agy prints "Fetching available models..." and then one "id<TAB>name" line per model.
+	out, _ = exec.CommandContext(ctx, "agy", "models").Output()
+	agy := []string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if id, _, ok := strings.Cut(line, "\t"); ok && plainModel.MatchString(id) {
+			agy = append(agy, id)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"opencode": models, "agy": agy, "claude": claudeModels})
 }
 
 // changedFiles returns `git status --short`: every file that differs from the last commit.
@@ -162,11 +184,13 @@ func handleChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "unbekannter Anbieter")
 		return
 	}
+	// OpenCode always gets a model (Big Pickle by default); Antigravity and Claude keep their own default when none is valid.
 	model := req.Model
-	if route != "opencode" {
-		model = ""
-	} else if !modelName.MatchString(model) {
+	switch {
+	case route == "opencode" && !modelName.MatchString(model):
 		model = defaultModel
+	case route != "opencode" && !plainModel.MatchString(model):
+		model = ""
 	}
 	write := req.Mode == "write"
 	if !chatMu.TryLock() {

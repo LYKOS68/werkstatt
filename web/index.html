@@ -61,9 +61,13 @@
       <select id="chat-provider" aria-label="KI auswählen">
         <option value="auto">Auto · Big Pickle · kostenlos (Standard)</option>
         <optgroup id="chat-opencode" label="OpenCode · kostenlos"></optgroup>
-        <option value="agy">Antigravity · kostenlos</option>
+        <optgroup id="chat-agy" label="Antigravity · kostenlos">
+          <option value="agy">Standardmodell</option>
+        </optgroup>
         <optgroup id="chat-hermes" label="Hermes (Nous) über OpenCode · kostet Guthaben"></optgroup>
-        <option value="claude">Claude · kostet Tokens, nur für Schweres</option>
+        <optgroup id="chat-claude" label="Claude · kostet Tokens, nur für Schweres">
+          <option value="claude">Standardmodell</option>
+        </optgroup>
       </select>
     </header>
     <div id="chat-log" class="chat-log" aria-live="polite">

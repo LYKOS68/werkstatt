@@ -93,3 +93,8 @@ Kurzfassung des Plans: Schritt 2 übernehmen → OpenCode und Antigravity für e
 - „Auto“ in der KI-Zentrale nutzt jetzt **Big Pickle** (`opencode/big-pickle`, kostenlos), ebenso jede Anfrage ohne gültiges Modell (`defaultModel` in `chat.go`).
 - Kostenpflichtig (Hermes-Modelle, Claude) läuft nur, wenn man es ausdrücklich in der Auswahl wählt: für aufwendige oder schwere Aufgaben.
 - Auch OpenCode selbst startet jetzt mit Big Pickle statt mit `hermes/claude-sonnet-4-6`: `model` und `small_model` in `~/.config/opencode/opencode.jsonc` umgestellt, Sicherung daneben als `opencode.jsonc.bak-2026-12-05`.
+
+### Antigravity und Claude mit Modellwahl (2026-12-05)
+- Die Auswahl hat jetzt je eine Gruppe für **Antigravity** (Modelle aus `agy models`: Gemini 4 Hydrogen low/medium/high/xhigh, kostenlos) und **Claude** (haiku, sonnet, opus, fable, kosten Tokens). „Standardmodell“ lässt die CLI bei ihrem eigenen Standard.
+- Der Server gibt das Modell mit `--model` weiter und nimmt nur einfache Modellnamen an, damit kein Schalter eingeschleust werden kann.
+- Echt geprüft: Antigravity mit `gemini-4-hydrogen-low` und Claude mit `haiku` haben im Änderungs-Modus je eine Testdatei angelegt, die Liste der geänderten Dateien war richtig. Testdateien danach gelöscht.

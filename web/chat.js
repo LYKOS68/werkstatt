@@ -15,10 +15,10 @@ const say = (kind, head, text) => {
   return p
 }
 
-// choice turns the select value into { provider, model }; OpenCode models carry the prefix "opencode:".
+// choice turns the select value into { provider, model }: "auto", "agy", "claude" or "<provider>:<model>".
 const choice = () => {
-  const v = pick.value
-  return v.startsWith('opencode:') ? { provider: 'opencode', model: v.slice(9) } : { provider: v, model: '' }
+  const [provider, model = ''] = pick.value.split(/:(.*)/)
+  return { provider, model }
 }
 
 // mode is "write" while the switch shows Ändern; the button text and send label follow it.
@@ -47,7 +47,7 @@ const ask = async message => {
     const data = await res.json()
     wait.remove()
     if (!res.ok) return say('err', '! ', data.error ?? `Fehler ${res.status}`)
-    const head = `< ${NAMES[data.provider]}${data.model ? ` · ${data.model.split('/')[1]}` : ''} · ${(data.ms / 1000).toFixed(1)} s: `
+    const head = `< ${NAMES[data.provider]}${data.model ? ` · ${data.model.split('/').pop()}` : ''} · ${(data.ms / 1000).toFixed(1)} s: `
     say(data.error ? 'err' : 'ai', head, data.reply || data.error || '(keine Antwort)')
     if (data.mode === 'write') {
       say('files', '# geänderte Dateien: ', data.changed?.length ? '\n' + data.changed.join('\n') : 'keine')
@@ -72,9 +72,11 @@ input.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); form.requestSubmit() }
 })
 
-// The model list comes from `opencode models`: opencode/… are free, hermes/… use Nous credit.
-fetch('/api/chat/models').then(r => r.ok ? r.json() : { opencode: [] }).then(({ opencode }) => {
-  const opt = m => new Option(m.split('/')[1], `opencode:${m}`)
-  $('#chat-opencode').append(...opencode.filter(m => m.startsWith('opencode/')).map(opt))
-  $('#chat-hermes').append(...opencode.filter(m => m.startsWith('hermes/')).map(opt))
+// Model lists per CLI: opencode/… and Antigravity are free, hermes/… use Nous credit, Claude costs tokens.
+fetch('/api/chat/models').then(r => r.ok ? r.json() : {}).then(({ opencode = [], agy = [], claude = [] }) => {
+  const opt = (provider, m) => new Option(m.split('/').pop(), `${provider}:${m}`)
+  $('#chat-opencode').append(...opencode.filter(m => m.startsWith('opencode/')).map(m => opt('opencode', m)))
+  $('#chat-hermes').append(...opencode.filter(m => m.startsWith('hermes/')).map(m => opt('opencode', m)))
+  $('#chat-agy').append(...agy.map(m => opt('agy', m)))
+  $('#chat-claude').append(...claude.map(m => opt('claude', m)))
 }).catch(() => {})
