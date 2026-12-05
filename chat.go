@@ -342,6 +342,9 @@ func handleChat(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	cmd := exec.CommandContext(ctx, p.bin, p.args(model, prompt, write, session)...)
 	cmd.Stdin = nil
+	// WaitDelay frees the lock 5 s after a cancel or timeout even when helper processes of the CLI
+	// (OpenCode leaves some) still hold the output open; without it chatMu could stay locked forever.
+	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	run := p.parse(out)
 	t := ticket{
