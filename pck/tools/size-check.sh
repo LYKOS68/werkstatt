@@ -5,7 +5,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 TARGET_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd -P)"
 SELF_PATH="${SCRIPT_DIR}/$(basename "${BASH_SOURCE[0]}")"
 
-# Schwellenwert in KB (Standard: 500 KB, anpassbar via MAX_KB=1024 ./size-check.sh)
 MAX_KB="${MAX_KB:-500}"
 if ! [[ "${MAX_KB}" =~ ^[0-9]+$ ]] || [[ "${MAX_KB}" -le 0 ]]; then
   echo "Fehler: MAX_KB muss eine positive Ganzzahl sein (aktuell: '${MAX_KB}')." >&2
@@ -44,11 +43,19 @@ get_file_bytes() {
   fi
 }
 
+TMP_FILES="$(mktemp)"
 TMP_ALL="$(mktemp)"
 TMP_SORTED="$(mktemp)"
 TMP_DIR_AGG="$(mktemp)"
 TMP_EXT_AGG="$(mktemp)"
-trap 'rm -f "${TMP_ALL}" "${TMP_SORTED}" "${TMP_DIR_AGG}" "${TMP_EXT_AGG}"' EXIT
+trap 'rm -f "${TMP_FILES}" "${TMP_ALL}" "${TMP_SORTED}" "${TMP_DIR_AGG}" "${TMP_EXT_AGG}"' EXIT
+
+find . \
+  -not -path './.git' \
+  -not -path './.git/*' \
+  -not -path '*/node_modules' \
+  -not -path '*/node_modules/*' \
+  -type f | LC_ALL=C sort > "${TMP_FILES}"
 
 TOTAL_FILES=0
 TOTAL_BYTES=0
@@ -82,12 +89,7 @@ while IFS= read -r file; do
   printf '%d\t%s\n' "${bytes}" "${file}" >> "${TMP_ALL}"
   printf '%s\t%d\n' "${top_dir}" "${bytes}" >> "${TMP_DIR_AGG}"
   printf '%s\t%d\n' "${ext_label}" "${bytes}" >> "${TMP_EXT_AGG}"
-done < <(find . \
-  -not -path './.git' \
-  -not -path './.git/*' \
-  -not -path '*/node_modules' \
-  -not -path '*/node_modules/*' \
-  -type f | LC_ALL=C sort)
+done < "${TMP_FILES}"
 
 sort -t$'\t' -k1,1nr -k2,2 "${TMP_ALL}" > "${TMP_SORTED}"
 
