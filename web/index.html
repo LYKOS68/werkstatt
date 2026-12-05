@@ -39,45 +39,19 @@
     <button id="edge-clear" title="Alle Kanten lösen">Lösen</button>
   </div>
   <div class="zoom">
-    <button data-zoom="out" aria-label="Verkleinern">−</button>
+    <button data-zoom="out" aria-label="Verkleinern">-</button>
     <button data-zoom="fit">Alles</button>
     <button data-zoom="in" aria-label="Vergrößern">+</button>
   </div>
+  <button id="chat-toggle" class="chat-toggle" aria-pressed="false" aria-controls="chat" title="KI-Zentrale öffnen/schließen">KI</button>
 </header>
 <section id="home" aria-label="HOME">
   <img class="home-wolf" src="wolf.svg" alt="" width="160" height="150">
   <h1>LYKOS-OS</h1>
-  <p class="home-sub">Werkstatt · OFFGRIDYT</p>
+  <p class="home-sub">ÖKÖSYSTEM · BUISSNESS-STUDIO · RAP-LAB</p>
   <nav class="home-apps" aria-label="Bereiche">
     <a class="app" href="#rap"><span class="app-name">RAP-LAB</span><span class="app-desc">Reimarchiv: Einsilber nach Vokal</span></a>
   </nav>
-  <section id="chat" class="chat" aria-label="KI-Chat">
-    <header class="chat-head">
-      <span class="chat-title">&gt; KI-ZENTRALE</span>
-      <nav id="chat-mode" class="seg" aria-label="Modus">
-        <button type="button" data-mode="plan" aria-pressed="true">Beraten</button>
-        <button type="button" data-mode="write" aria-pressed="false">Ändern</button>
-      </nav>
-      <select id="chat-provider" aria-label="KI auswählen">
-        <option value="auto">Auto · Big Pickle · kostenlos (Standard)</option>
-        <optgroup id="chat-opencode" label="OpenCode · kostenlos"></optgroup>
-        <optgroup id="chat-agy" label="Antigravity · kostenlos">
-          <option value="agy">Standardmodell</option>
-        </optgroup>
-        <optgroup id="chat-hermes" label="Hermes (Nous) über OpenCode · kostet Guthaben"></optgroup>
-        <optgroup id="chat-claude" label="Claude · kostet Tokens, nur für Schweres">
-          <option value="claude">Standardmodell</option>
-        </optgroup>
-      </select>
-    </header>
-    <div id="chat-log" class="chat-log" aria-live="polite">
-      <p class="msg sys">Modus BERATEN: Die KI liest nur. Mit „Ändern“ bearbeitet sie Projektdateien direkt.</p>
-    </div>
-    <form id="chat-form" class="chat-form">
-      <textarea id="chat-input" rows="2" placeholder="Anweisung an die KI …" aria-label="Nachricht"></textarea>
-      <button id="chat-send">Senden</button>
-    </form>
-  </section>
 </section>
 <div id="viewport" class="viewport is-active">
   <canvas id="map" class="map" aria-hidden="true"></canvas>
@@ -87,6 +61,41 @@
   <canvas id="eco-map" class="map" aria-hidden="true"></canvas>
   <div id="eco-world" class="world"></div>
 </div>
+<section id="chat" class="chat is-collapsed" aria-label="KI-Zentrale">
+  <header class="chat-head">
+    <span class="chat-title">&gt; KI-ZENTRALE</span>
+    <nav id="chat-mode" class="seg" aria-label="Modus">
+      <button type="button" data-mode="plan" aria-pressed="true">Beraten</button>
+      <button type="button" data-mode="write" aria-pressed="false">Ändern</button>
+    </nav>
+    <select id="chat-provider" aria-label="KI auswählen">
+      <option value="auto">Auto · Big Pickle · kostenlos (Standard)</option>
+      <optgroup id="chat-opencode" label="OpenCode · kostenlos"></optgroup>
+      <optgroup id="chat-agy" label="Antigravity · kostenlos">
+        <option value="agy">Standardmodell</option>
+      </optgroup>
+      <optgroup id="chat-hermes" label="Hermes (Nous) über OpenCode · kostet Guthaben"></optgroup>
+      <optgroup id="chat-claude" label="Claude · kostet Tokens, nur für Schweres">
+        <option value="claude">Standardmodell</option>
+      </optgroup>
+    </select>
+    <button id="chat-close" class="chat-close" aria-label="KI-Zentrale schließen">×</button>
+  </header>
+  <div class="chat-project">
+    <select id="chat-project" aria-label="Projekt">
+      <option value="">ohne Projekt · Tickets werden nicht gezählt</option>
+    </select>
+    <button type="button" id="chat-new" class="chat-close">+ Projekt</button>
+    <output id="chat-count" aria-live="polite"></output>
+  </div>
+  <div id="chat-log" class="chat-log" aria-live="polite">
+    <p class="msg sys">Modus BERATEN: Die KI liest nur. Mit "Ändern" bearbeitet sie Projektdateien direkt.</p>
+  </div>
+  <form id="chat-form" class="chat-form">
+    <textarea id="chat-input" rows="2" placeholder="Anweisung an die KI …" aria-label="Nachricht"></textarea>
+    <button id="chat-send">Senden</button>
+  </form>
+</section>
 <p id="status">Lade Listen …</p>
 <template id="card-tpl">
   <article class="win card">

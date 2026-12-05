@@ -98,3 +98,31 @@ Kurzfassung des Plans: Schritt 2 übernehmen → OpenCode und Antigravity für e
 - Die Auswahl hat jetzt je eine Gruppe für **Antigravity** (Modelle aus `agy models`: Gemini 4 Hydrogen low/medium/high/xhigh, kostenlos) und **Claude** (haiku, sonnet, opus, fable, kosten Tokens). „Standardmodell“ lässt die CLI bei ihrem eigenen Standard.
 - Der Server gibt das Modell mit `--model` weiter und nimmt nur einfache Modellnamen an, damit kein Schalter eingeschleust werden kann.
 - Echt geprüft: Antigravity mit `gemini-4-hydrogen-low` und Claude mit `haiku` haben im Änderungs-Modus je eine Testdatei angelegt, die Liste der geänderten Dateien war richtig. Testdateien danach gelöscht.
+
+## Runde 3: Projekte und Tickets in der KI-Zentrale (2026-12-05, noch nicht committet)
+Modell vom User: **Ticket** = eine User-Eingabe mit Budget aus Kontext, Aufgabengröße und Tokenkosten. **Projekt** = eine ganze Chat-Session = mindestens 30 Tickets zu einem großen Zielbereich. **Workspace** = rund 100 Projekte, gibt Ziele und Regeln vor. **Galerie** = Wissen, Vorlagen, Logs und Ergebnisse für alle Projekte.
+
+### Umgesetzt
+- Leiste **Projekt** in der KI-Zentrale: Auswahl, „+ Projekt“ (Name und Ziel), Zähler „Ticket x/30“. „Ohne Projekt“ bleibt möglich, wird aber nicht gezählt und nicht gespeichert.
+- Jedes Projekt ist eine Datei `docs/projekte/<Datum-Uhrzeit>.json` mit Ziel, einer Sitzung pro KI und allen Tickets. Beim Öffnen eines Projekts erscheint sein ganzer Verlauf wieder im Chat.
+- **Die KI erinnert sich:** Innerhalb eines Projekts setzt jede CLI ihre eigene Sitzung fort (OpenCode `--session`, Claude `--resume`, Antigravity `--conversation`).
+- **Messung pro Ticket**, unter jeder Antwort sichtbar: Kontext-Tokens (alles, was die KI gelesen hat), Ausgabe-Tokens, Kosten in Dollar, Dauer, geänderte Dateien. Dafür laufen alle CLIs jetzt mit JSON-Ausgabe.
+- Fehler behoben: Der Claude-Kurzname `haiku` lief in Wahrheit mit Sonnet (7 Cent statt 0,3 Cent für ein „OK“). Die Auswahl nutzt jetzt volle Namen (`claude-haiku-5-5` usw.).
+- Neue Datei `project.go`, geändert `chat.go`, `main.go` (drei Adressen `/api/projects`), `web/chat.js`, `web/index.html`, `web/style.css`.
+- Repariert im Zwischenumbau der KI-Zentrale: kaputtes „ß“ in „Vergrößern“ und ein überzähliges `</section>` in `index.html`.
+
+### Echt geprüft (Server-Code, danach Testprojekt gelöscht)
+| Ticket | KI | Antwort | Kontext | Ausgabe | Kosten |
+|---|---|---|---|---|---|
+| 1–2 | Big Pickle | OK → 41 | 22.859 / 23.120 | 165 / 3 | 0 |
+| 3–4 | Claude Haiku | OK → 41 | 31.002 / 31.546 | 358 / 3 | 0,0033 $ / 0,0038 $ |
+| 5–6 | Antigravity low | OK → 41 | 12.689 / 15.095 | 68 / 91 | 0 |
+| 7 | Big Pickle, Ändern | Datei angelegt | 46.331 | – | 0 |
+
+Auffällig: Schon ein „OK“ kostet über 20.000 Kontext-Tokens, weil jede KI zuerst `LOCK_CONTRACT.md`, `PCK-user.json` und `readme` liest. Im Browser angesehen: noch nicht.
+
+## Übergabe an die nächste Sitzung (2026-12-05)
+- **Stand:** KI-Zentrale mit Beraten/Ändern, Big Pickle als Standard, Modellwahl für OpenCode, Hermes, Antigravity und Claude, Projekte mit Tickets, Sitzungen und Messung pro Ticket. Alles echt geprüft, im Browser noch nicht angesehen.
+- **Nächste Sitzung: Briefing.** Der User erklärt sein Konzept in eigenen Worten (ZTI, PCK-Modell mit Project/User/CLI, Schichten IK/OK/GK, Ticket → Projekt → Workspace → Galerie). Die KI schreibt mit als Datei in `pck/` und fragt bei Lücken nach. Startsatz: „Briefing für mein Konzept, schreib mit in `pck/`“.
+- **Danach:** Audit des alten KI-Codes nach vier Gruppen (Es läuft wirklich, Fester Kern, Bewährt im Einsatz, Verständlich und übergebbar), je Kriterium 0/1/2 Punkte. Liegt der Code in `grindoff-archiv/`, nur mit ausdrücklicher Freigabe und genauer Ordnerangabe.
+- **Offen:** atomares Speichern der Projektdateien (Zwischendatei + Umbenennen), Ablage-Regel für `.md`-Dateien (Workspace / Projekte / Galerie), leerer Ordner `branches/`, klickbare Links im Chat, Tippfehler „ÖKÖSYSTEM“ und „BUISSNESS“ im HOME-Untertitel (Text des Users), über 20.000 Kontext-Tokens pro Ticket durch die Pflicht-Startdateien.
