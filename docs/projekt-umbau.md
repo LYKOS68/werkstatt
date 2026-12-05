@@ -1,0 +1,57 @@
+# Projekt-Umbau: RAP-LAB → LYKOS-OS
+
+Start: 2026-12-05. Designgrundlage: Schwarz, Blutrot, rote Neon-Konturen, Scanlines, Pixel-Schrift, Wolf.
+
+## Die fünf Schritte
+
+### 1/5 – Bestehende RAP-LAB-Oberfläche als Ausgangsbasis sichern
+> „Die aktuelle Oberfläche und den bestehenden Canvas als Grundlage beibehalten.“
+
+Erfasse → prüfe → dokumentiere den aktuellen UI-Zustand → identifiziere Navigation, Canvas, RAP-Bereich und bestehende Funktionen → sichere den unveränderten Ausgangsstand → verbiete ungefragte Redesigns und Funktionsverluste.
+
+Ziel: Bestehende Oberfläche erhalten und Erweiterungsgrundlage schaffen.
+
+### 2/5 – HOME als zentralen Einstieg etablieren
+> „Eine neue HOME- bzw. Gesamtansicht oberhalb des bisherigen RAP-Bereichs einrichten.“
+
+Ergänze → integriere HOME in die obere Navigation → setze HOME als erste aufgerufene Startseite → verschiebe RAP in einen untergeordneten Bereich → erhalte dessen bestehende Funktionen → prüfe Navigation und Rückwege.
+
+Ziel: HOME wird der zentrale Einstiegspunkt.
+
+### 3/5 – KI-Chat als Entwicklungszentrale integrieren
+> „Ein Chatfenster, über das ich direkt mit der KI kommunizieren kann.“
+
+Integriere → stelle einen direkt erreichbaren Chat bereit → ermögliche natürliche Anweisungen → erfasse Projektkontext und aktuellen Systemzustand → verbinde die Kommunikation mit dem Entwicklungsbereich → trenne Vorschau, Anweisung und tatsächliche Ausführung.
+
+Ziel: Eine zentrale KI-Schnittstelle zur Steuerung von RAP-LAB.
+
+### 4/5 – Direkte Entwicklungssteuerung mit Rückkopplung
+> „Die KI soll meine Anweisungen direkt umsetzen und den Aufbau darüber steuerbar machen.“
+
+Interpretiere → gleiche jede Anweisung mit der ursprünglichen Zielsetzung ab → bestimme betroffene Funktionen und Dateien → führe ausschließlich freigegebene Änderungen aus → teste → messe → zeige Ergebnisse → wiederhole die Prüfschleife bis vollständige Parität mit der Anweisung erreicht ist.
+
+Ziel: Nachweisbare Umsetzung statt bloßer Chat-Antworten.
+
+### 5/5 – Radikal-reduktiver Abschluss
+> „HOME ist Main. RAP bleibt Nebenbereich.“
+
+Reduziere → entferne unnötige Navigation → bewahre bestehende Funktionen → priorisiere HOME und KI-Chat → vermeide Architektur auf Vorrat → prüfe den kleinsten funktionierenden Gesamtfluss.
+
+Ziel: Eine zentrale Entwicklungszentrale mit minimalem Umbau.
+
+## Verlauf
+
+### 1/5 erledigt – Ausgangsstand gesichert
+- Commit `ff0a8bc` mit Git-Marke `rap-lab-basis` (enthält schon den LYKOS-OS-Look). Zurück mit `git checkout rap-lab-basis`.
+- Obere Leiste: Wolf + Name, Reiter Rap und Ökosystem, Reimsuche, Vokal-Sprünge, Wortart-Filter, Kanten-Steuerung, Zoom.
+- Canvas: Vokal-Fenster, Verschieben, Zoomen, gemerkte Kanten (im Browser gespeichert), Linien für gemeinsame Wörter.
+- Server: `GET /api/words`, `GET/PUT /api/eco`.
+- Lücken: Die Reiter Rap und Ökosystem tun noch nichts. Die Ökosystem-Knöpfe (+ Agent, + Skill, + Plugin, Sichern) sind nicht angebunden.
+
+### 2/5 umgesetzt – HOME als Startseite (noch nicht committet, Sichtprüfung offen)
+- Obere Leiste: neuer erster Reiter **HOME**, danach Rap. Ein Klick auf Wolf oder Namen führt ebenfalls zu HOME.
+- HOME ist die Startseite: großer Wolf, LYKOS-OS, Kachel **RAP-LAB**, die in den Rap-Bereich führt.
+- RAP ist jetzt ein Bereich unter HOME. Er bleibt im Hintergrund geladen, daher bleiben Suche, Zoom und Kanten beim Hin- und Herwechseln erhalten.
+- Rückwege: Die Adresse merkt den Bereich (`#home`, `#rap`). Neu laden und der Zurück-Knopf des Browsers funktionieren.
+- Suche, Filter, Kanten- und Zoom-Knöpfe erscheinen nur im Rap-Bereich. Die toten Ökosystem-Knöpfe sind ausgeblendet, der Reiter Ökosystem bleibt ohne Wirkung bis Schritt 5.
+- Geprüft: Server liefert Seite und Skript aus, `app.js` ohne Syntaxfehler. Im Browser angesehen: noch nicht.

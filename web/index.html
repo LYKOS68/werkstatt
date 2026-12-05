@@ -12,9 +12,10 @@
 </head>
 <body>
 <header class="bar">
-  <strong class="brand"><img src="wolf.svg" alt="" width="28" height="26">LYKOS-OS</strong>
+  <a class="brand" href="#home"><img src="wolf.svg" alt="" width="28" height="26">LYKOS-OS</a>
   <nav id="tabs" class="seg" aria-label="Bereich">
-    <button data-tab="rap" aria-pressed="true">Rap</button>
+    <button data-tab="home" aria-pressed="true">HOME</button>
+    <button data-tab="rap" aria-pressed="false">Rap</button>
     <button data-tab="eco" aria-pressed="false">Ökosystem</button>
   </nav>
   <input id="q" class="rap-only" type="search" placeholder="Reim: Nacht, aus …" autocomplete="off">
@@ -42,6 +43,14 @@
     <button data-zoom="in" aria-label="Vergrößern">+</button>
   </div>
 </header>
+<section id="home" aria-label="HOME">
+  <img class="home-wolf" src="wolf.svg" alt="" width="160" height="150">
+  <h1>LYKOS-OS</h1>
+  <p class="home-sub">Werkstatt · OFFGRIDYT</p>
+  <nav class="home-apps" aria-label="Bereiche">
+    <a class="app" href="#rap"><span class="app-name">RAP-LAB</span><span class="app-desc">Reimarchiv: Einsilber nach Vokal</span></a>
+  </nav>
+</section>
 <div id="viewport" class="viewport is-active">
   <canvas id="map" class="map" aria-hidden="true"></canvas>
   <div id="world" class="world"></div>

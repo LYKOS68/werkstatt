@@ -13,6 +13,22 @@ const EDGE_STATE = { connecting: 'Ziel-Anker wählen …', detaching: 'Loslassen
 const EDGE_RESULT = { connected: 'verbunden', released: 'gelöst' }
 let cls = 'all'
 
+// VIEWS lists the reachable areas; the URL hash picks one, so reload and the browser back button keep working.
+// HOME is the start page; RAP stays loaded underneath, so switching back keeps zoom, search and edges.
+const VIEWS = ['home', 'rap']
+const showView = () => {
+  const view = VIEWS.find(v => `#${v}` === location.hash) ?? 'home'
+  document.body.dataset.view = view
+  for (const b of $('#tabs').children) if (b.dataset.tab !== 'eco') b.setAttribute('aria-pressed', b.dataset.tab === view)
+}
+// onTabClick: delegated on #tabs; Ökosystem is not wired yet and stays without effect.
+$('#tabs').addEventListener('click', e => {
+  const tab = e.target.closest('button')?.dataset.tab
+  if (VIEWS.includes(tab)) location.hash = tab
+})
+addEventListener('hashchange', showView)
+showView()
+
 // html builds one window body as a single string, so each render costs one DOM write per window.
 const html = (groups, pos) => groups.length
   ? groups.map(([k, ws]) => `<section class="fam"><h3>-${k}<small>${ws.length}</small></h3><p>${ws.map(w => `<button class="w" data-pos="${pos.get(w)}">${w}</button>`).join('')}</p></section>`).join('')

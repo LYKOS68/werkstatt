@@ -97,3 +97,31 @@ body::after {
 .anchor.is-linked::after { background: var(--edge); border-color: var(--edge); }
 .anchor[data-slot]:not([data-slot="0"])::after { border-style: dashed; }
 .anchor:hover::after, .anchor.is-target::after { transform: scale(1.5); border-color: var(--edge); }
+
+/* Views: body[data-view] decides what is visible. RAP stays rendered under HOME so its state survives. */
+body:not([data-view="rap"]) :is(.rap-only, .edges, .zoom, #status) { display: none; }
+body:not([data-view="eco"]) :is(.eco-only, #eco-viewport) { display: none; }
+.brand { text-decoration: none; }
+
+/* HOME: full screen start page above the RAP canvas, below the toolbar. */
+#home {
+  position: fixed; inset: 0; z-index: 5; display: none; flex-direction: column; align-items: center; justify-content: center;
+  gap: 6px; padding: 80px 16px 24px; text-align: center;
+  background: radial-gradient(ellipse at center, #1a0508 0%, var(--bg) 65%);
+}
+body[data-view="home"] #home { display: flex; }
+.home-wolf { width: min(160px, 40vw); height: auto; image-rendering: pixelated; filter: drop-shadow(0 0 12px rgb(255 42 58 / .6)); }
+#home h1 {
+  font: 400 clamp(48px, 12vw, 96px)/1 var(--pixel); letter-spacing: 6px; color: var(--neon);
+  text-shadow: 0 0 8px rgb(255 42 58 / .9), 0 0 32px rgb(255 42 58 / .45);
+}
+.home-sub { color: var(--muted); letter-spacing: 3px; margin-bottom: 24px; }
+.home-apps { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; }
+.app {
+  display: flex; flex-direction: column; gap: 2px; min-width: 240px; padding: 14px 20px; text-align: left; text-decoration: none;
+  color: var(--fg); background: var(--surface); border: 1px solid var(--accent); border-radius: 2px; box-shadow: var(--glow);
+  transition: transform .12s, box-shadow .12s;
+}
+.app:hover, .app:focus-visible { transform: translateY(-2px); box-shadow: 0 0 0 1px var(--neon), 0 0 22px rgb(255 42 58 / .5); outline: none; }
+.app-name { font-size: 28px; color: var(--neon); letter-spacing: 2px; }
+.app-desc { color: var(--muted); }
