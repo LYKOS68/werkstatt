@@ -210,11 +210,12 @@ var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
 // chatMu lets one CLI run at a time; a second request gets 409 instead of queueing.
 var chatMu sync.Mutex
 
-// localOnly rejects requests from other devices: the chat starts programs on this machine.
+// localOnly allows this machine and devices in the home network (e.g. the phone), rejects everything else:
+// the chat starts programs on this machine. The firewall opens port 8000 only for the private network.
 func localOnly(w http.ResponseWriter, r *http.Request) bool {
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
-		writeError(w, http.StatusForbidden, "KI-Chat nur auf diesem Gerät (localhost)")
+	if ip := net.ParseIP(host); ip == nil || !(ip.IsLoopback() || ip.IsPrivate()) {
+		writeError(w, http.StatusForbidden, "KI-Chat nur im eigenen Heimnetz")
 		return false
 	}
 	return true
