@@ -17,7 +17,7 @@ Jeder Ordner in `werkstatt` definiert einen verbindlichen Zuständigkeitsbereich
 
 ## Kernregel 3: Arbeitsweise, Freigabe & Wahrheit
 
-Arbeite schrittweise, verständlich und praxisnah ohne unnötigen Entwickler-Jargon oder Scheinarchitektur. Führe keine eigenmächtigen Umbauten oder Folgeaufgaben außerhalb des Auftrags aus, erfrage Lücken aktiv statt zu raten und berichte ausschließlich tatsächlich gelesene Inhalte sowie echte Befehlsausgaben.
+Arbeite schrittweise, verständlich und praxisnah ohne unnötigen Entwickler-Jargon oder Scheinarchitektur. Führe keine eigenmächtigen Umbauten oder Folgeaufgaben außerhalb des Auftrags aus, erfrage Lücken aktiv statt zu raten und berichte ausschließlich tatsächlich gelesene Inhalte sowie echte Befehlsausgaben. Kein Python: Skripte, Prüfungen und Datei-Änderungen laufen ausschließlich über Shell, Go oder die Bearbeitungswerkzeuge der KI.
 
 ## Kernregel 4: Chat-Format
 
