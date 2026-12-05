@@ -79,3 +79,17 @@ Kurzfassung des Plans: Schritt 2 übernehmen → OpenCode und Antigravity für e
 - Hermes ist ein eigenes Programm auf dem Gerät: **Hermes Agent** v0.20.1, Anbieter Nous Portal, Modell `deepseek/deepseek-v4-pro-0813`. Es meldet sich per Login an, nicht mit einem festen Schlüssel.
 - Echter Test `hermes chat -Q -q …`: „No access token found for Nous Portal login“. Der Login ist abgelaufen, der User muss `hermes model` einmal neu ausführen.
 - Vorschlag: Hermes als eigene vierte Auswahl in die KI-ZENTRALE, statt einen Schlüssel in OpenCode zu kopieren.
+
+### KI-Zentrale ändert Dateien direkt (2026-12-05, noch nicht committet)
+- Neuer Schalter **Beraten / Ändern** im Chatfenster. Bei „Ändern“ laufen die CLIs in ihrem Bearbeitungsmodus: OpenCode `--agent build`, Antigravity `--mode accept-edits`, Claude `--permission-mode acceptEdits`. Zeitlimit 10 Minuten.
+- Nach jedem Änderungs-Auftrag zeigt der Chat **„# geänderte Dateien“**: alle Dateien, die sich in diesem Lauf neu geändert haben (aus `git status`). Rückgängig machen geht mit Git.
+- Die KI bekommt im Änderungs-Modus feste Grenzen: nur Datei-Werkzeuge, keine Terminal-Befehle, kein `grindoff-archiv/`, kein `.user`, kein `pck/`, kein Commit oder Push, kein Python.
+- Fehler behoben: OpenCode und Claude laufen unter Windows über `.cmd`-Hüllen, die alles nach dem ersten Zeilenumbruch abschneiden. Die Anweisung kam deshalb nie an. Der Auftrag wird jetzt einzeilig übergeben (Zeilenumbrüche werden zu „ / “).
+- **Hermes (Nous)**: war in OpenCode schon eingerichtet (Anbieter `hermes` in `~/.config/opencode/opencode.jsonc`, Schlüssel in OpenCodes `auth.json`). Die sieben Hermes-Modelle stehen jetzt als eigene Gruppe „kostet Guthaben“ in der Auswahl.
+- **Antigravity**: Konto ist inzwischen freigeschaltet, `agy -p` antwortet.
+- Echt geprüft über den Server-Code: kostenloses OpenCode, Hermes `deepseek-v4.1-flash` und Antigravity haben je eine Testdatei in `docs/` angelegt, die Liste der geänderten Dateien war jedes Mal richtig. Testdateien danach gelöscht. Claude im Änderungs-Modus nicht getestet (kostet Tokens). Im Browser angesehen: noch nicht, auf Port 8000 lief der alte Server.
+
+### Big Pickle als Standard (2026-12-05, noch nicht committet)
+- „Auto“ in der KI-Zentrale nutzt jetzt **Big Pickle** (`opencode/big-pickle`, kostenlos), ebenso jede Anfrage ohne gültiges Modell (`defaultModel` in `chat.go`).
+- Kostenpflichtig (Hermes-Modelle, Claude) läuft nur, wenn man es ausdrücklich in der Auswahl wählt: für aufwendige oder schwere Aufgaben.
+- Auch OpenCode selbst startet jetzt mit Big Pickle statt mit `hermes/claude-sonnet-4-6`: `model` und `small_model` in `~/.config/opencode/opencode.jsonc` umgestellt, Sicherung daneben als `opencode.jsonc.bak-2026-12-05`.

@@ -54,15 +54,20 @@
   <section id="chat" class="chat" aria-label="KI-Chat">
     <header class="chat-head">
       <span class="chat-title">&gt; KI-ZENTRALE</span>
+      <nav id="chat-mode" class="seg" aria-label="Modus">
+        <button type="button" data-mode="plan" aria-pressed="true">Beraten</button>
+        <button type="button" data-mode="write" aria-pressed="false">Ändern</button>
+      </nav>
       <select id="chat-provider" aria-label="KI auswählen">
-        <option value="auto">Auto · kostenlos (OpenCode)</option>
+        <option value="auto">Auto · Big Pickle · kostenlos (Standard)</option>
         <optgroup id="chat-opencode" label="OpenCode · kostenlos"></optgroup>
         <option value="agy">Antigravity · kostenlos</option>
+        <optgroup id="chat-hermes" label="Hermes (Nous) über OpenCode · kostet Guthaben"></optgroup>
         <option value="claude">Claude · kostet Tokens, nur für Schweres</option>
       </select>
     </header>
     <div id="chat-log" class="chat-log" aria-live="polite">
-      <p class="msg sys">Nur Beratung: Die KI liest das Projekt, ändert aber keine Dateien.</p>
+      <p class="msg sys">Modus BERATEN: Die KI liest nur. Mit „Ändern“ bearbeitet sie Projektdateien direkt.</p>
     </div>
     <form id="chat-form" class="chat-form">
       <textarea id="chat-input" rows="2" placeholder="Anweisung an die KI …" aria-label="Nachricht"></textarea>

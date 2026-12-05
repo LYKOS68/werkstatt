@@ -13,28 +13,62 @@ import (
 	"time"
 )
 
-// chatTimeout bounds one CLI run; free models can be slow, so it is generous.
-const chatTimeout = 5 * time.Minute
+// chatTimeout bounds one advisory run; writeTimeout is longer because editing files takes more steps.
+const chatTimeout, writeTimeout = 5 * time.Minute, 10 * time.Minute
 
-// defaultModel is the free OpenCode model used by "auto" and when no model is chosen.
-const defaultModel = "opencode/deepseek-v4.1-flash-free"
+// defaultModel is free Big Pickle: "auto" and every request without a valid model use it.
+// Paid models (hermes/…, Claude) only run when picked explicitly in the chat.
+const defaultModel = "opencode/big-pickle"
 
-// chatContext opens every prompt: it names the project and keeps the chat advisory.
-// It also guarantees the prompt never starts with "-", so no CLI reads it as a flag.
-const chatContext = "Kontext: Projekt werkstatt, Website LYKOS-OS (Go-Server main.go, Frontend web/). " +
-	"Halte dich an AGENTS.md. Antworte kurz auf Deutsch. Du berätst nur: ändere keine Dateien und führe nichts aus.\n\nAnweisung: "
+// projectContext opens every prompt; planContext and writeContext add what the AI may do.
+// Both guarantee the prompt never starts with "-", so no CLI reads it as a flag.
+const projectContext = "Kontext: Projekt werkstatt, Website LYKOS-OS (Go-Server main.go + chat.go + eco.go, Frontend web/, Daten docs/). " +
+	"Halte dich an AGENTS.md und LOCK_CONTRACT.md. Antworte kurz auf Deutsch. "
 
-// provider builds the argument list for one CLI; every CLI runs in its read-only plan mode.
+var (
+	planContext  = projectContext + "Du berätst nur: ändere keine Dateien und führe nichts aus. Anweisung: "
+	writeContext = projectContext + "Setze die Anweisung sofort um, ohne Rückfrage: ändere und lege Dateien in diesem Projekt direkt an. " +
+		"Nutze nur die Werkzeuge zum Lesen und Schreiben von Dateien, keine Terminal-Befehle. " +
+		"Verboten: grindoff-archiv/ und .user lesen oder ändern, pck/ ändern, git commit oder push, Python. " +
+		"Ändere nur, was die Anweisung verlangt, und nenne am Ende jede geänderte Datei. Anweisung: "
+)
+
+// lineBreaks and oneLine join all lines with " / ": OpenCode and Claude run through .cmd wrappers on Windows,
+// and cmd.exe drops everything after the first line break of an argument.
+var lineBreaks = regexp.MustCompile(`\s*[\r\n]+\s*`)
+
+func oneLine(s string) string { return lineBreaks.ReplaceAllString(strings.TrimSpace(s), " / ") }
+
+// provider builds the argument list for one CLI; write switches it from plan mode to its edit mode.
 type provider struct {
 	bin  string
-	args func(model, prompt string) []string
+	args func(model, prompt string, write bool) []string
 }
 
-// providers holds the callable CLIs. Cost strategy: OpenCode and Antigravity are free, Claude costs tokens.
+// providers holds the callable CLIs. Cost strategy: OpenCode (opencode/…) and Antigravity are free,
+// Hermes models in OpenCode use Nous credit, Claude costs subscription tokens.
 var providers = map[string]provider{
-	"opencode": {"opencode", func(m, p string) []string { return []string{"run", "--agent", "plan", "-m", m, p} }},
-	"agy":      {"agy", func(_, p string) []string { return []string{"--mode", "plan", "-p", p} }},
-	"claude":   {"claude", func(_, p string) []string { return []string{"-p", "--permission-mode", "plan", p} }},
+	"opencode": {"opencode", func(m, p string, write bool) []string {
+		agent := "plan"
+		if write {
+			agent = "build"
+		}
+		return []string{"run", "--agent", agent, "-m", m, p}
+	}},
+	"agy": {"agy", func(_, p string, write bool) []string {
+		mode := "plan"
+		if write {
+			mode = "accept-edits"
+		}
+		return []string{"--mode", mode, "-p", p}
+	}},
+	"claude": {"claude", func(_, p string, write bool) []string {
+		mode := "plan"
+		if write {
+			mode = "acceptEdits"
+		}
+		return []string{"-p", "--permission-mode", mode, p}
+	}},
 }
 
 // modelName accepts provider/model ids only, so a model can never smuggle in a flag.
@@ -56,7 +90,7 @@ func localOnly(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// handleChatModels lists the OpenCode models that `opencode models` reports.
+// handleChatModels lists the OpenCode models that `opencode models` reports (free ones and Hermes).
 func handleChatModels(w http.ResponseWriter, r *http.Request) {
 	if !localOnly(w, r) {
 		return
@@ -76,14 +110,40 @@ func handleChatModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"opencode": models})
 }
 
+// changedFiles returns `git status --short`: every file that differs from the last commit.
+func changedFiles(ctx context.Context) []string {
+	out, err := exec.CommandContext(ctx, "git", "status", "--short", "--untracked-files=all").Output()
+	if err != nil {
+		return nil
+	}
+	return strings.FieldsFunc(string(out), func(r rune) bool { return r == '\n' || r == '\r' })
+}
+
+// newChanges keeps the lines of after that were not already in before, so only this run's files show.
+func newChanges(before, after []string) []string {
+	had := map[string]bool{}
+	for _, l := range before {
+		had[l] = true
+	}
+	fresh := []string{}
+	for _, l := range after {
+		if !had[l] {
+			fresh = append(fresh, l)
+		}
+	}
+	return fresh
+}
+
 type chatRequest struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
 	Message  string `json:"message"`
+	Mode     string `json:"mode"` // "write" lets the CLI edit files, anything else is advisory
 }
 
 // handleChat runs one prompt through the chosen CLI and returns its answer as plain text.
 // "auto" routes to free OpenCode; Claude runs only when chosen explicitly.
+// In write mode the answer also lists the files that changed during the run.
 func handleChat(w http.ResponseWriter, r *http.Request) {
 	if !localOnly(w, r) {
 		return
@@ -108,20 +168,30 @@ func handleChat(w http.ResponseWriter, r *http.Request) {
 	} else if !modelName.MatchString(model) {
 		model = defaultModel
 	}
+	write := req.Mode == "write"
 	if !chatMu.TryLock() {
 		writeError(w, http.StatusConflict, "Die KI arbeitet noch an der letzten Anfrage")
 		return
 	}
 	defer chatMu.Unlock()
 
-	ctx, cancel := context.WithTimeout(r.Context(), chatTimeout)
+	timeout, prompt := chatTimeout, planContext+oneLine(req.Message)
+	if write {
+		timeout, prompt = writeTimeout, writeContext+oneLine(req.Message)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
+	before := changedFiles(ctx)
 	start := time.Now()
-	cmd := exec.CommandContext(ctx, p.bin, p.args(model, chatContext+req.Message)...)
+	cmd := exec.CommandContext(ctx, p.bin, p.args(model, prompt, write)...)
 	cmd.Stdin = nil
 	out, err := cmd.CombinedOutput()
 	reply := strings.TrimSpace(opencodeHead.ReplaceAllString(ansi.ReplaceAllString(string(out), ""), ""))
-	res := map[string]any{"provider": route, "model": model, "ms": time.Since(start).Milliseconds(), "reply": reply}
+	res := map[string]any{"provider": route, "model": model, "mode": "plan", "ms": time.Since(start).Milliseconds(), "reply": reply}
+	if write {
+		res["mode"] = "write"
+		res["changed"] = newChanges(before, changedFiles(context.Background()))
+	}
 	if err != nil {
 		res["error"] = err.Error()
 	}
