@@ -156,7 +156,7 @@ func handleAPIFallback(w http.ResponseWriter, r *http.Request) {
 	writeError(w, http.StatusNotFound, "unknown endpoint")
 }
 
-// serve exposes web/ and the REST API on localhost:8000.
+// serve exposes web/ and the REST API on port 8000 of every network interface, so other devices in the WLAN can open it.
 func serve() {
 	mux := http.NewServeMux()
 	// "/" without method: "GET /" would conflict with the method-less "/api/" fallback.
@@ -168,7 +168,7 @@ func serve() {
 	}))
 	mux.HandleFunc("GET /api/words", handleWords)
 	mux.HandleFunc("/api/", handleAPIFallback)
-	panic(http.ListenAndServe("localhost:8000", mux))
+	panic(http.ListenAndServe(":8000", mux))
 }
 
 func isVowel(r rune) bool { return strings.ContainsRune("aeiouyäöü", r) }
