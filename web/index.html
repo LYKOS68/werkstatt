@@ -22,7 +22,6 @@
     <output id="edge-state" aria-live="polite">0 Kanten</output>
     <button id="edge-clear" title="Alle Kanten lösen">Lösen</button>
   </div>
-  <button id="chat-toggle" aria-expanded="false" aria-controls="chat">Agent-Chat</button>
   <div class="zoom">
     <button data-zoom="out" aria-label="Verkleinern">−</button>
     <button data-zoom="fit">Alles</button>
@@ -34,24 +33,6 @@
   <div id="world"></div>
 </div>
 <p id="status">Lade Listen …</p>
-<aside id="chat" hidden aria-label="Agent-Chat">
-  <span id="chat-grip" title="Größe ändern · Doppelklick: Standardgröße"></span>
-  <header class="chat-head">
-    <strong>Agent</strong>
-    <select id="chat-backend" aria-label="Backend"><option value="auto">Auto</option></select>
-    <output id="chat-state" data-state="closed">getrennt</output>
-    <button id="chat-new" class="chat-ctl" title="Neuer Chat">✎</button>
-    <button id="chat-min" class="chat-ctl" aria-expanded="true" aria-controls="chat-log" title="Einklappen">–</button>
-    <button id="chat-max" class="chat-ctl" aria-pressed="false" title="Maximieren">□</button>
-    <button id="chat-close" class="chat-ctl" title="Schließen">×</button>
-  </header>
-  <div id="chat-log" role="log" aria-live="polite"></div>
-  <form id="chat-form">
-    <textarea id="chat-input" rows="2" placeholder="Befehl, z. B. Kanten dicker zeichnen · /lies web/app.js"></textarea>
-    <button id="chat-send">Senden</button>
-    <button type="button" id="chat-cancel" hidden>Stopp</button>
-  </form>
-</aside>
 <template id="win-tpl">
   <article class="win">
     <header class="win-head"><span class="win-vowel"></span><span class="win-count"></span></header>

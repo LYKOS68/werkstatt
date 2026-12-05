@@ -8,11 +8,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"unicode"
-
-	"github.com/LYKOS68/werkstatt/agent_protocols/go_expert/capabilities"
-	"github.com/LYKOS68/werkstatt/devagent"
 )
 
 // Hunspell de_DE (LibreOffice), encoded in ISO-8859-1.
@@ -63,11 +61,6 @@ type vowelData struct {
 	vowelInfo
 	Words   []string    `json:"words"`
 	Classes wordClasses `json:"classes"`
-}
-
-// agentToken lets the page served from here open the agent socket without a manual link.
-type agentToken struct {
-	Token string `json:"token"`
 }
 
 type apiError struct {
@@ -145,16 +138,6 @@ func loadAll() ([]vowelData, error) {
 	return all, nil
 }
 
-// vowelByID resolves a path id (a, ae, ...) to its vowel rune.
-func vowelByID(id string) (rune, bool) {
-	for _, v := range order {
-		if files[v] == id {
-			return v, true
-		}
-	}
-	return 0, false
-}
-
 func handleWords(w http.ResponseWriter, r *http.Request) {
 	all, err := loadAll()
 	if err != nil {
@@ -162,40 +145,6 @@ func handleWords(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, all)
-}
-
-func handleVowels(w http.ResponseWriter, r *http.Request) {
-	all, err := loadAll()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "lists not readable, run the generator first")
-		return
-	}
-	infos := make([]vowelInfo, len(all))
-	for i, d := range all {
-		infos[i] = d.vowelInfo
-	}
-	writeJSON(w, http.StatusOK, infos)
-}
-
-// handleVowel serves GET /api/vowels/{id} and, with words=true, GET /api/vowels/{id}/words.
-func handleVowel(words bool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		v, ok := vowelByID(r.PathValue("id"))
-		if !ok {
-			writeError(w, http.StatusNotFound, "unknown vowel id")
-			return
-		}
-		d, err := loadVowel(v)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "list not readable, run the generator first")
-			return
-		}
-		if words {
-			writeJSON(w, http.StatusOK, d.Words)
-			return
-		}
-		writeJSON(w, http.StatusOK, d.vowelInfo)
-	}
 }
 
 // handleAPIFallback answers unknown API routes and wrong methods with JSON instead of plain text.
@@ -208,17 +157,6 @@ func handleAPIFallback(w http.ResponseWriter, r *http.Request) {
 }
 
 // serve exposes web/ and the REST API on localhost:8000.
-func handleAgentToken(w http.ResponseWriter, r *http.Request) {
-	t, err := devagent.ReadToken()
-	if err != nil {
-		writeError(w, http.StatusNotFound, "agent token not found, start the agent first")
-		return
-	}
-	// no-store keeps the token out of every cache, it is only meant for this one page load.
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, agentToken{Token: t})
-}
-
 func serve() {
 	mux := http.NewServeMux()
 	// "/" without method: "GET /" would conflict with the method-less "/api/" fallback.
@@ -229,10 +167,6 @@ func serve() {
 		files.ServeHTTP(w, r)
 	}))
 	mux.HandleFunc("GET /api/words", handleWords)
-	mux.HandleFunc("GET /api/vowels", handleVowels)
-	mux.HandleFunc("GET /api/vowels/{id}", handleVowel(false))
-	mux.HandleFunc("GET /api/vowels/{id}/words", handleVowel(true))
-	mux.HandleFunc("GET /api/agent-token", handleAgentToken)
 	mux.HandleFunc("/api/", handleAPIFallback)
 	panic(http.ListenAndServe("localhost:8000", mux))
 }
@@ -367,10 +301,6 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "serve" {
 		serve()
 	}
-	// agent runs the chat bridge on its own port, outside of Air's restarts.
-	if len(os.Args) > 1 && os.Args[1] == "agent" {
-		panic(devagent.Serve("127.0.0.1:8001"))
-	}
 	// The dictionary is only fetched when lists or classes are missing; delete word_classes.json to reclassify.
 	cls, err := readClasses()
 	if err == nil {
@@ -393,10 +323,8 @@ func main() {
 	}
 	for v, name := range files {
 		// Sorted right before writing, so every run persists the same order regardless of input order.
-		sorted, err := capabilities.SortWords(words[v])
-		if err != nil {
-			panic(name + ": " + err.Error())
-		}
+		sorted := append([]string{}, words[v]...)
+		sort.Strings(sorted)
 		data, _ := json.MarshalIndent(sorted, "", "  ")
 		os.WriteFile(listPath(name), data, 0o644)
 		for _, w := range sorted {
