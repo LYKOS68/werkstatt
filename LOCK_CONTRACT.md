@@ -13,10 +13,11 @@ Die Datei [PCK-user.json](pck/PCK-user.json) **muss bei jedem Session-Start voll
 ## Kernregel 3: Ordner als verbindliche Bereiche
 
 Jeder Ordner in `werkstatt/` bildet einen verbindlichen Zuständigkeitsbereich; Inhalte dürfen weder ungeordnet im Root abgelegt noch bereichsfremd vermischt werden:
-- **Root (`werkstatt/`):** Nur zentrale Einstiegs-, Kanal-, Manager-Katalog- und Vertragsdateien ([AGENTS.md](AGENTS.md), [GEMINI.md](GEMINI.md), [LOCK_CONTRACT.md](LOCK_CONTRACT.md), [kanal.md](kanal.md), [manager.csv](manager.csv), [readme](readme)).
+- **Root (`werkstatt/`):** Zentrale Einstiegs-, Kanal-, Vertrags- und Projekt-Steuerdateien ([AGENTS.md](AGENTS.md), [GEMINI.md](GEMINI.md), [LOCK_CONTRACT.md](LOCK_CONTRACT.md), [kanal.md](kanal.md), [readme](readme), [PROTOKOLL.md](PROTOKOLL.md), [main.go](main.go), [go.mod](go.mod), [go.sum](go.sum), [opencode.json](opencode.json), [.air.toml](.air.toml), [.gitignore](.gitignore)).
 - **`pck/`:** Verbindlicher Bereich für User-Direktiven und Kernel-Daten ([PCK-user.json](pck/PCK-user.json)); Änderungen erfolgen erst nach Bestätigung durch den USER.
 - **`grindoff-archiv/`:** Verbindlich gesperrter Archiv-Bereich ohne automatischen Zugriff.
-- **Kanal-Bereiche (`offgridyt`):** Operative Themen-, Format- und Projektordner werden ausschließlich als eigene verbindliche Bereiche nach User-Freigabe angelegt und strikt getrennt geführt.
+- **Aktive Projekt- & Protokollbereiche (`agent_protocols/`, `devagent/`, `docs/`, `scripts/`, `web/`, `.github/`):** Verbindliche Bereiche für **REIMARCHIV & GENERATOR**, Agenten-Protokolle, Wortdaten/Lyrics, Pipeline-Skripte und CI gemäß [PROTOKOLL.md](PROTOKOLL.md) und [architecture_manifest.md](agent_protocols/architecture_manifest.md).
+- **Weitere Kanal-Bereiche (`offgridyt`):** Weitere Themen-, Format- und Projektordner werden ausschließlich als eigene verbindliche Bereiche nach User-Freigabe angelegt und strikt getrennt geführt.
 
 ## Kernregel 4: Vorrang-, Konflikt- & Freigabepflicht
 

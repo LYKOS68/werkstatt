@@ -47,11 +47,11 @@ Statt jedes Mal bei null ein Einzelthema zu suchen, stehen **große Bau-Projekte
 
 ## 5. Die drei großen Bau-Projekte
 
-1. **RAP-LAB bauen** — Eigenes System und Community-Grundlage rund um Rap-Produktion und Workflows.
-2. **REIMARCHIV und GENERATOR bauen** — Strukturiertes Archiv für Reime/Texte plus eigener Generator.
-3. **PROMPT ARCHIV und SESSIONPROTOKOLLE bauen** — Geordnetes Archiv für funktionierende Prompts sowie nachvollziehbare Protokolle zu jeder Bau-Session.
+1. **RAP-LAB bauen** — Eigenes System und Community-Grundlage rund um Rap-Produktion und Workflows *(geplant)*.
+2. **REIMARCHIV und GENERATOR bauen** — Strukturiertes Archiv für Reime/Texte plus eigener Generator *(im Bau in [main.go](main.go), `web/`, `docs/`, `devagent/`, `scripts/`, `agent_protocols/` und [PROTOKOLL.md](PROTOKOLL.md))*.
+3. **PROMPT ARCHIV und SESSIONPROTOKOLLE bauen** — Geordnetes Archiv für funktionierende Prompts sowie nachvollziehbare Protokolle zu jeder Bau-Session *(geplant; Agenten-Grundlagen in `agent_protocols/` und [PROTOKOLL.md](PROTOKOLL.md))*.
 
-*(Verbindliche Projektordner werden gemäß [LOCK_CONTRACT.md](LOCK_CONTRACT.md) erst angelegt, wenn das jeweilige Projekt konkret startet.)*
+*(Neue verbindliche Projektordner für noch nicht gestartete Projekte werden gemäß [LOCK_CONTRACT.md](LOCK_CONTRACT.md) erst nach User-Freigabe angelegt.)*
 
 ---
 

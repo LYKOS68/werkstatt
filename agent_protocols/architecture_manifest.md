@@ -21,15 +21,17 @@ main.go                                   package main
 │   └── sorting_algorithm.go
 │       └── Standardbibliothek: encoding/json, errors, sort, unicode/utf8
 └── devagent                                 package devagent (nur Entwicklung, Modus agent)
-    └── devagent.go                          WebSocket-Handler, Agent-Token, Backend-Aliase, Auto-Routing, Snapshot, Build-Check
-        ├── golang.org/x/net/websocket
-        └── externe CLIs: claude, opencode, agy
+    ├── devagent.go                          WebSocket-Handler, Agent-Token, Backend-Aliase, Auto-Routing, Chat-Datensatz, Provider-Sitzung, Snapshot, Build-Check
+    ├── proc_unix.go                         setProcessGroup: eigene Prozessgruppe per syscall; resolveCLI: Pfad unverändert (Linux/macOS)
+    ├── proc_windows.go                      setProcessGroup: Cancel killt nur den CLI-Prozess; resolveCLI: löst npm-`.cmd` über npmTarget zur `.exe` auf (Windows)
+    ├── golang.org/x/net/websocket
+    └── externe CLIs: claude, opencode, agy
 
 .air.toml               Air: Rebuild + Neustart von serve bei *.go-Änderungen
 opencode.json           Instruction-Bündel: Reihenfolge der Ladeschritte (Quelle für §2)
 
 web/index.html          Werkzeugleiste (Wortart-Filter, Linienstil, Kantenstatus), Fenster-Vorlage mit 4 Ankern (Slot 0)
-└── web/app.js          Vokal-Sprung ohne a/e/i/o, Filter nach Wortart, Kantenstatus, Agent-Chat (Log in sessionStorage)
+└── web/app.js          Vokal-Sprung ohne a/e/i/o, Filter nach Wortart, Kantenstatus, Agent-Chat (Verlauf von der Bridge, Chat-ID in localStorage)
     ├── web/api.js      → HTTP → main.go serve (/api/...); connectAgent → getAgentToken (/api/agent-token) → WebSocket → main.go agent (/agent?token=…)
     ├── web/rhyme.js
     └── web/canvas.js   Navigation, Verbindungsstatus-Manager (Kanten, Slots pro Fensterseite, Linienstile, localStorage)
@@ -111,6 +113,7 @@ Entwicklungsbetrieb (3 Terminals):
 | `docs/word_classes.json` | Wortarten je Wort | lesen + schreiben | verboten |
 | `docs/lyrics/*.txt` | Textquellen des Generators | lesen | verboten |
 | `docs/*.md` | Entwürfe, Sammlungen | nur bei explizitem Ordner-Argument | verboten |
+| `<UserConfigDir>/werkstatt/chats/<chat-id>.json` | Chat-Datensatz (außerhalb des Repos) | `devagent`: `loadChat`, `saveChat` (atomar: Temp-Datei + Rename) | erlaubt |
 
 **Direktive `DOCS_READ_BLOCK`:**
 
@@ -146,7 +149,10 @@ Entwicklungsbetrieb (3 Terminals):
 | Verbindungsstatus | Zustand des Kanten-Managers: `idle`, `connecting` (neue Kante), `detaching` (Kante aufgenommen) |
 | Agent-Bridge | Prozess `main.go agent`: nimmt Chat-Befehle per WebSocket an, startet ein CLI, streamt dessen Ausgabe zurück |
 | Backend-Alias | Name eines CLI in der Bridge: `claude`, `opencode`, `agy` |
-| Auto-Routing | Backend-Wahl `auto`: Architektur-Stichwörter oder > 300 Zeichen → `claude`, sonst `opencode` |
+| Auto-Routing | Backend-Wahl `auto`: Architektur-Stichwörter oder > 300 Zeichen → `claude`, sonst `opencode`; nur bei der ersten Nachricht eines Chats |
+| Chat | Konversation mit fester Chat-ID (UUID); an ein Backend und eine Provider-Sitzung gebunden; höchstens ein Lauf gleichzeitig |
+| Chat-Datensatz | `chatRecord { ID, Backend, Session string; Entries []outMsg }`; `Entries` nur zur Anzeige, nie an den Provider |
+| Provider-Sitzung | Native Sitzung des CLI (`claude --resume`, `opencode run -s`, `agy --conversation`); ID aus dem JSON-Stream des ersten Laufs |
 | Agent-Token | Geheimnis für `/agent`: `WERKSTATT_TOKEN` oder `<UserConfigDir>/werkstatt/agent.token` (0600, 64 Hex-Zeichen); `loadToken` legt es an, `ReadToken` liest es; die Seite holt es über `GET /api/agent-token` |
 | Zielstruktur | Geplante Aufteilung in Module Canvas, Reimarchiv, Modellverwaltung, Monitoring (§1) |
 | Snapshot | Größe + Änderungszeit aller Repo-Dateien vor einem Lauf; Differenz = gemeldete Änderungen |
@@ -183,6 +189,9 @@ Entwicklungsbetrieb (3 Terminals):
 | 2026-11-28 | GitHub-`main` (Kanal-Dateien: `AGENTS.md`, `GEMINI.md`, `LOCK_CONTRACT.md`, `kanal.md`, `readme`, `pck/`) eingemischt, ohne gemeinsame Historie; nichts gelöscht |
 | 2026-11-28 | Branch `frontend` auf GitHub; `.gitignore` (Binary `werkstatt`); Agent-Token für `/agent` (`handshake`, `loadToken`, `web/api.js`); Zielstruktur der Module (§1) |
 | 2026-11-28 | Slot-System in `web/canvas.js`: Slot-Schlüssel mit optionalem Index, dynamische Anker pro Fensterseite, mehrere Kanten pro Seite; Ladelogik an `opencode.json` angeglichen |
+| 2026-12-05 | Persistenter Agent-Chat: Chat-Datensatz in `<UserConfigDir>/werkstatt/chats/`, Nachrichtentypen `chat`/`new`/`history`/`user`, Backend-Bindung pro Chat, Resume über Provider-Sitzung; `claudeSession` und `sessionStorage`-Log entfallen; Button `#chat-new` |
+| 2026-12-05 | `devagent` plattformgetrennt: `proc_unix.go` / `proc_windows.go` für `setProcessGroup`; Linux/macOS behalten die Prozessgruppe, Windows baut und startet jetzt (`syscall`-Referenzen aus `devagent.go` entfernt) |
+| 2026-12-05 | `resolveCLI` (Windows) löst npm-`.cmd`-Wrapper über `npmTarget` zur dahinterliegenden `.exe` auf; direkt gegen echte `claude.cmd`/`opencode.cmd` und im Startlog von 8011/8001 verifiziert. Abnahme nur teilweise: Schritte 0 und 2–6 bestanden, Schritt 1 Plan-Sichtbarkeit fehlerhaft, Schritte 7–8 und Z1–Z7 nicht ausgeführt |
 
 ## 6. Komponentenstatus
 
@@ -195,6 +204,6 @@ Entwicklungsbetrieb (3 Terminals):
 | Wortart-Filter, Statusanzeigen | `web/app.js` | fertig | Headless-Browser |
 | Agent-Chat | `web/app.js`, `web/api.js` | fertig | Headless-Browser (Pixel 7): ohne Link, Reload mit leerem Speicher, fremde Seite liest Token nicht |
 | Chat-Panel (einklappen, maximieren, Größe) | `web/app.js`, `web/style.css` | fertig | Desktop + Touch, Zustand nach Reload |
-| Agent-Bridge | `devagent/devagent.go` | fertig | claude, opencode, agy; Origin-Sperre 403; Token: ohne/falsch 403, richtig 101 (curl); `/lies` + `docs/`-Sperre |
+| Agent-Bridge | `devagent/devagent.go`, `devagent/proc_unix.go`, `devagent/proc_windows.go` | gebaut, Windows-Start und opencode-Lauf verifiziert; claude/agy über Bridge und Z-Tests offen | `go build`/`go vet`/`gofmt`; Cross-Build linux/darwin; `node --check`; `resolveCLI` gegen echte npm-Wrapper; Startlog 8011/8001 ohne `.cmd`; Token/WebSocket; opencode Chat 0–6 |
 | Live-Reload | `.air.toml`, Browser-Sync | fertig | Air-Neustart bei `*.go`, CSS-Injektion |
-| Sitzungsfortsetzung | `devagent` | nur `claude` (`--session-id`/`--resume`) | – |
+| Sitzungsfortsetzung | `devagent/devagent.go`, `web/app.js` | `opencode` über Bridge verifiziert (Schritte 0, 2–6); Schritt 1 Plan-Sichtbarkeit fehlerhaft; `claude`/`agy` über Bridge und Schritte 7–8/Z1–Z7 offen | Chat 0–6: gleiche `ses_…` über Folgenachrichten, Reload und Bridge-Neustart; Kontextzuordnung 1B/2B/3A korrekt |

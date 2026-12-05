@@ -13,6 +13,8 @@
 ## Orientierung im Ordner
 
 - **[kanal.md](kanal.md):** Zielgruppe, Abgrenzung, Video-Aufbau und KI-Arbeitsweise von OFFGRIDYT.
-- **[LOCK_CONTRACT.md](LOCK_CONTRACT.md) & [AGENTS.md](AGENTS.md):** Verbindliche Regeln, Ordner-Bereiche und Schutzvertrag.
+- **[LOCK_CONTRACT.md](LOCK_CONTRACT.md), [AGENTS.md](AGENTS.md) & [GEMINI.md](GEMINI.md):** Verbindliche Regeln, Ordner-Bereiche und Schutzvertrag.
+- **[PROTOKOLL.md](PROTOKOLL.md), [opencode.json](opencode.json) & `agent_protocols/`:** System-Architektur-Protokoll, [architecture_manifest.md](agent_protocols/architecture_manifest.md) und [prime_directive.md](agent_protocols/go_expert/prime_directive.md) für Code-Arbeit.
+- **REIMARCHIV & GENERATOR ([main.go](main.go), `devagent/`, `web/`, `docs/`, `scripts/`):** Aktiver Go-Server, Agent-Bridge, Canvas-/DOM-Frontend, Wort-/Lyrikdaten (`docs/`) und Pipeline-Skripte.
 - **`pck/` ([PCK-user.json](pck/PCK-user.json)):** User-Direktiven, Ressourcen und Grenzen.
 - **`grindoff-archiv/`:** Verbindlich gesperrter Archiv-Bereich (Zugriff ausschließlich auf ausdrückliche User-Anforderung).

@@ -77,11 +77,15 @@ Eine JSON-Nachricht pro Frame.
 
 | Richtung | `type` | Felder |
 |---|---|---|
-| Client → Bridge | `prompt` | `backend` (`auto`, `claude`, `opencode`, `agy`), `text` |
+| Client → Bridge | `prompt` | `chat`, `backend` (`auto`, `claude`, `opencode`, `agy`), `text`; anderes Backend als das gebundene → `error` |
+| Client → Bridge | `chat` | `chat` (leer oder unbekannt → neuer Chat) |
+| Client → Bridge | `new` | – |
 | Client → Bridge | `cancel` | – |
 | Client → Bridge | `read` | `path` (relativ, nicht `docs/`, nicht `.git`, ≤ 200 KB) |
 | Bridge → Client | `hello` | `backends[]`: `name`, `label`, `use`, `available` |
-| Bridge → Client | `status` | `backend`, `state` (`running`, `done`, `failed`, `cancelled`), `text?` |
+| Bridge → Client | `history` | `chat`, `backend?` (gebunden), `state?` (`running`), `entries[]` (gespeicherte Nachrichten `user`, `status`, `output`, `changes`, `build`) |
+| Bridge → Client | `user` | `text` (nur in `entries[]`) |
+| Bridge → Client | `status` | `chat`, `backend`, `state` (`running`, `done`, `failed`, `cancelled`), `text?` (Sitzung, Resume-Fehler) |
 | Bridge → Client | `output` | `stream` (`stdout`, `stderr`), `text` (eine Zeile, ANSI entfernt) |
 | Bridge → Client | `changes` | `files[]` (fehlt bei leerer Liste) |
 | Bridge → Client | `build` | `state` (`ok`, `fail`), `text` |

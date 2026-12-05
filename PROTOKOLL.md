@@ -94,3 +94,9 @@ Verbindungslinien: `sharedLinks(wins)` liefert `[]{ a: HTMLElement, b: HTMLEleme
 ## 8. Abweichungen im aktuellen Code (Stand 2026-11-28)
 
 Keine. Bekannte Ausnahme: `mux.Handle("/", ...)` für statische Dateien ist ohne Methode registriert, weil `"GET /"` mit dem methodenlosen Fallback `"/api/"` kollidiert (Go-`ServeMux` bricht beim Start ab).
+
+## 9. Fehlerprotokoll
+
+| Datum | Fehler | Ursache | Lösung |
+|---|---|---|---|
+| 2026-12-05 | `go build ./...` und `go run . serve` brechen auf Windows ab, die Website startet nicht | `devagent/devagent.go` nutzte `syscall.SysProcAttr{Setpgid: true}` und `syscall.Kill` (nur Linux/macOS) | Plattform-Split: `devagent/proc_unix.go` (Prozessgruppe) und `devagent/proc_windows.go` (`Cancel` = `Process.Kill`), Aufruf über `setProcessGroup(cmd)` |

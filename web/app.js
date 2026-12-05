@@ -128,13 +128,13 @@ try {
 }
 
 // Agent chat: independent of the word data, so it also works when the lists fail to load.
-// The log lives in sessionStorage, so Browser-Sync reloads keep the conversation visible.
-const CHAT_STORE = 'einsilber-chat', CHAT_MAX = 300
+// The bridge keeps each chat's history; the page only remembers which chat is open (localStorage).
+const CHAT_ID = 'einsilber-chat-id', CHAT_MAX = 300
 const RUN_STATE = { running: 'läuft', done: 'fertig', failed: 'Fehler', cancelled: 'abgebrochen' }
 const chat = $('#chat'), log = $('#chat-log'), chatInput = $('#chat-input'), chatState = $('#chat-state')
 const backendSel = $('#chat-backend'), cancelBtn = $('#chat-cancel')
-let entries = []
-try { entries = JSON.parse(sessionStorage.getItem(CHAT_STORE)) ?? [] } catch {}
+let entries = [], chatId = null
+try { chatId = localStorage.getItem(CHAT_ID) } catch {}
 
 // addEntry appends to the last entry when kind and stream match, so CLI output stays one block per run.
 const addEntry = (kind, text) => {
@@ -150,10 +150,8 @@ const addEntry = (kind, text) => {
     log.append(el)
   }
   if (entries.length > CHAT_MAX) { entries = entries.slice(-CHAT_MAX); log.firstElementChild.remove() }
-  try { sessionStorage.setItem(CHAT_STORE, JSON.stringify(entries)) } catch {}
   log.scrollTop = log.scrollHeight
 }
-for (const { kind, text } of entries.splice(0)) addEntry(kind, text)
 
 // formatResult turns the agent's JSON answer (prime_directive.md §3) into readable lines; null if it is no such JSON.
 const formatResult = text => {
@@ -184,20 +182,41 @@ const showResult = () => {
   Object.assign(entries[i], r)
   log.children[i].className = `msg msg-${r.kind}`
   log.children[i].textContent = r.text
-  try { sessionStorage.setItem(CHAT_STORE, JSON.stringify(entries)) } catch {}
 }
 
 const setChatState = (state, label) => { chatState.dataset.state = state; chatState.textContent = label }
 
+// bindBackend shows the backend a chat is bound to; it cannot change inside the chat (only via "Neuer Chat").
+const bindBackend = name => {
+  backendSel.value = name || 'auto'
+  backendSel.disabled = !!name
+  backendSel.title = name ? 'Chat ist an dieses Backend gebunden · anderes Backend: Neuer Chat' : ''
+}
+
 // onAgentMessage maps the bridge protocol (see json_serialization.md) onto log entries and the status chip.
 const onAgentMessage = m => {
+  // Output of a run in a chat that is no longer open (after "Neuer Chat") stays in that chat's history.
+  if (m.chat && m.chat !== chatId && m.type !== 'history') return
   switch (m.type) {
     case 'hello':
       backendSel.length = 1
       for (const b of m.backends) backendSel.add(new Option(`${b.label}${b.available ? '' : ' (fehlt)'}`, b.name, false, false))
       for (const o of backendSel.options) o.title = m.backends.find(b => b.name === o.value)?.use ?? 'wählt nach Aufgabe: Architektur → Claude, sonst opencode'
+      agent.send({ type: 'chat', chat: chatId ?? '' })
       break
+    case 'history':
+      chatId = m.chat
+      try { localStorage.setItem(CHAT_ID, chatId) } catch {}
+      entries = []
+      log.textContent = ''
+      bindBackend(m.backend)
+      for (const e of m.entries ?? []) onAgentMessage(e)
+      setChatState(m.state === 'running' ? 'running' : 'open', m.state === 'running' ? 'läuft in anderem Tab' : 'bereit')
+      cancelBtn.hidden = true
+      break
+    case 'user': addEntry('user', m.text); break
     case 'status':
+      if (m.state === 'running') bindBackend(m.backend)
       if (m.state !== 'running') showResult()
       setChatState(m.state === 'running' ? 'running' : 'open', m.state === 'running' ? `läuft · ${m.backend}` : 'bereit')
       cancelBtn.hidden = m.state !== 'running'
@@ -229,7 +248,8 @@ const sendChat = () => {
   const text = chatInput.value.trim()
   if (!text) return
   const read = text.match(/^\/(?:lies|read)\s+(\S+)$/)
-  const msg = read ? { type: 'read', path: read[1] } : { type: 'prompt', backend: backendSel.value, text }
+  if (!read && !chatId) return addEntry('stderr', 'Chat noch nicht geladen: Bridge-Verbindung abwarten')
+  const msg = read ? { type: 'read', path: read[1] } : { type: 'prompt', chat: chatId, backend: backendSel.value, text }
   if (!agent.send(msg)) return addEntry('stderr', 'Agent nicht erreichbar: go run main.go agent')
   addEntry('user', text)
   chatInput.value = ''
@@ -237,6 +257,9 @@ const sendChat = () => {
 $('#chat-form').addEventListener('submit', e => { e.preventDefault(); sendChat() })
 chatInput.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat() } })
 cancelBtn.addEventListener('click', () => agent.send({ type: 'cancel' }))
+// onNewChat: the bridge creates the chat and answers with its (empty) history.
+const onNewChat = () => { if (!agent.send({ type: 'new' })) addEntry('stderr', 'Agent nicht erreichbar: go run main.go agent') }
+$('#chat-new').addEventListener('click', onNewChat)
 // Chat panel state: open (visible), collapsed (header only), max (fills the screen), w/h in px (0 = default size).
 // Stored per browser; sizes are clamped to the viewport on every apply, so a phone never inherits a desktop size.
 const CHAT_UI = 'einsilber-chat-ui', CHAT_MIN_W = 280, CHAT_MIN_H = 200, EDGE = 24
