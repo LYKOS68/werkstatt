@@ -150,7 +150,7 @@ func handleWords(w http.ResponseWriter, r *http.Request) {
 // handleAPIFallback answers unknown API routes and wrong methods with JSON instead of plain text.
 func handleAPIFallback(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "only GET is supported")
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 	writeError(w, http.StatusNotFound, "unknown endpoint")
@@ -167,6 +167,8 @@ func serve() {
 		files.ServeHTTP(w, r)
 	}))
 	mux.HandleFunc("GET /api/words", handleWords)
+	mux.HandleFunc("GET /api/eco", handleEcoGet)
+	mux.HandleFunc("PUT /api/eco", handleEcoPut)
 	mux.HandleFunc("/api/", handleAPIFallback)
 	panic(http.ListenAndServe(":8000", mux))
 }
