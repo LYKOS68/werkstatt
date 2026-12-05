@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/LYKOS68/werkstatt/devagent"
 	"github.com/LYKOS68/werkstatt/errlog"
 )
 
@@ -274,3 +275,133 @@ func withErrorLog(next http.Handler) http.Handler {
 		}
 	})
 }
+
+// --- vowel lists, agent token, router (moved from main.go: main.go keeps generator and data, api.go all HTTP) ---
+
+// agentToken lets the page served from here open the agent socket without a manual link.
+type agentToken struct {
+	Token string `json:"token"`
+}
+
+type apiError struct {
+	Error string `json:"error"`
+}
+
+// writeJSON indents the body, so curl and the browser show readable JSON; it marshals before the header
+// (json_serialization.md rule 6), so a marshalling failure still becomes a 500.
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	body, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		status, body = http.StatusInternalServerError, []byte(`{"error":"response not serializable"}`)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	w.Write(append(body, '\n'))
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, apiError{msg})
+}
+
+func handleWords(w http.ResponseWriter, r *http.Request) {
+	all, err := loadAll()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "lists not readable, run the generator first")
+		return
+	}
+	writeJSON(w, http.StatusOK, all)
+}
+
+func handleVowels(w http.ResponseWriter, r *http.Request) {
+	all, err := loadAll()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "lists not readable, run the generator first")
+		return
+	}
+	infos := make([]vowelInfo, len(all))
+	for i, d := range all {
+		infos[i] = d.vowelInfo
+	}
+	writeJSON(w, http.StatusOK, infos)
+}
+
+// handleVowel serves GET /api/vowels/{id} and, with words=true, GET /api/vowels/{id}/words.
+func handleVowel(words bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		v, ok := vowelByID(r.PathValue("id"))
+		if !ok {
+			writeError(w, http.StatusNotFound, "unknown vowel id")
+			return
+		}
+		d, err := loadVowel(v)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "list not readable, run the generator first")
+			return
+		}
+		if words {
+			writeJSON(w, http.StatusOK, d.Words)
+			return
+		}
+		writeJSON(w, http.StatusOK, d.vowelInfo)
+	}
+}
+
+// handleAPIFallback answers unknown API routes and wrong methods with JSON instead of plain text.
+func handleAPIFallback(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	writeError(w, http.StatusNotFound, "unknown endpoint")
+}
+
+func handleAgentToken(w http.ResponseWriter, r *http.Request) {
+	t, err := devagent.ReadToken()
+	if err != nil {
+		writeError(w, http.StatusNotFound, "agent token not found, start the agent first")
+		return
+	}
+	// no-store keeps the token out of every cache, it is only meant for this one page load.
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, agentToken{Token: t})
+}
+
+// newMux builds all routes, wrapped in withErrorLog; split from serve so tests run the real router without port 8000.
+func newMux() http.Handler {
+	mux := http.NewServeMux()
+	// "/" without method: "GET /" would conflict with the method-less "/api/" fallback.
+	// no-cache makes browsers revalidate web/ on every load, so an edited app.js is never served stale.
+	files := http.FileServer(http.Dir("web"))
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		files.ServeHTTP(w, r)
+	}))
+	mux.HandleFunc("GET /api/words", handleWords)
+	mux.HandleFunc("GET /api/vowels", handleVowels)
+	mux.HandleFunc("GET /api/vowels/{id}", handleVowel(false))
+	mux.HandleFunc("GET /api/vowels/{id}/words", handleVowel(true))
+	mux.HandleFunc("GET /api/agent-token", handleAgentToken)
+	mux.HandleFunc("GET /api/inventory", handleList(inventory))
+	mux.HandleFunc("GET /api/inventory/{id}", handleGet(inventory))
+	mux.HandleFunc("POST /api/inventory", handleCreate(inventory, "/api/inventory"))
+	mux.HandleFunc("PUT /api/inventory/{id}", handleUpdate(inventory))
+	mux.HandleFunc("DELETE /api/inventory/{id}", handleDelete(inventory))
+	mux.HandleFunc("GET /api/lyrics", handleList(lyrics))
+	mux.HandleFunc("GET /api/lyrics/{id}", handleGet(lyrics))
+	mux.HandleFunc("POST /api/lyrics", handleCreate(lyrics, "/api/lyrics"))
+	mux.HandleFunc("PUT /api/lyrics/{id}", handleUpdate(lyrics))
+	mux.HandleFunc("DELETE /api/lyrics/{id}", handleDelete(lyrics))
+	mux.HandleFunc("GET /api/tasks", handleList(tasks))
+	mux.HandleFunc("GET /api/tasks/{id}", handleGet(tasks))
+	mux.HandleFunc("POST /api/tasks", handleCreate(tasks, "/api/tasks"))
+	mux.HandleFunc("PUT /api/tasks/{id}", handleUpdate(tasks))
+	mux.HandleFunc("DELETE /api/tasks/{id}", handleDelete(tasks))
+	mux.HandleFunc("GET /api/health", handleHealth)
+	mux.HandleFunc("GET /api/layout", handleLayoutGet)
+	mux.HandleFunc("PUT /api/layout", handleLayoutPut)
+	mux.HandleFunc("/api/", handleAPIFallback)
+	return withErrorLog(mux)
+}
+
+// serve exposes web/ and the REST API on localhost:8000.
+func serve() { panic(http.ListenAndServe("localhost:8000", newMux())) }

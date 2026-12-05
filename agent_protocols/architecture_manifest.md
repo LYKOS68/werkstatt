@@ -17,7 +17,7 @@ Fremdabhängigkeiten (freigegeben, Prime Directive Regel 2):
 ```
 main.go                                   package main
 ├── Standardbibliothek: bufio, bytes, encoding/json, io/fs, net/http, os, path/filepath, strings, unicode
-├── api.go                                  package main, HTTP-Ebene Bestand: handleList/Get/Create/Update/Delete[T], readBody, writeStoreError; Routen in newMux (main.go); handleLayoutGet/Put; withErrorLog (5xx/Panic → errlog, Ringpuffer `recent`, Context-Carrier `errorNote`)
+├── api.go                                  package main, gesamte HTTP-Ebene: writeJSON/writeError, handleWords/Vowels/Vowel/AgentToken/APIFallback, newMux (alle Routen), serve; Bestand: handleList/Get/Create/Update/Delete[T], readBody, writeStoreError; handleLayoutGet/Put; withErrorLog (5xx/Panic → errlog, Ringpuffer `recent`, Context-Carrier `errorNote`)
 │   └── api_test.go                       go test: echter Router über httptest, alle Bestand-Routen, Statuscodes, Header
 ├── store.go                                package main, Datenebene Bestand: InventoryItem, LyricProject, KanbanTask, table[T] (CRUD, filter, RWMutex, atomares Schreiben), Layout + layoutStore (`data/layout.json`), KANON-Adresse aus LYKOS68/ZTI2
 │   ├── Standardbibliothek: encoding/json, errors, fmt, io/fs, os, path/filepath, slices, sync
@@ -41,6 +41,21 @@ main.go                                   package main
     └── devagent_test.go                     echter WebSocket: CLI-Exit ≠ 0 und Startfehler landen in errors.jsonl
 
 .air.toml               Air: Rebuild + Neustart von serve bei *.go-Änderungen
+.claude/agents/         nur Symlinks, damit Claude Code die Subagenten findet → agent_protocols/doc_expert/<rolle>/
+agent_protocols/doc_expert/                  Namespace für Text-Artefakte aus Git, aufgebaut wie go_expert
+├── prime_directive.md                       gemeinsame Schnittstelle, Verbote, Sprache, Ladereihenfolge
+├── skills/git_lesen.md                      erlaubte Git-Befehle, Abläufe je Rolle
+├── capabilities/artefakt_formate.md         Formate Commit-Message und Sitzungsprotokoll, Leersätze
+├── references/bereiche.md                   Commit-Bereiche → Dateien
+├── writer/commit-writer.md                  Sub-Rolle writer (haiku, nur lesend): Commit-Message aus dem Diff
+└── protokoll/protokollant.md                Sub-Rolle protokoll (haiku, nur lesend): Sitzungsprotokoll aus Git
+agent_protocols/agent_expert/                Bauplan für Experten und Bau-Agent
+├── prime_directive.md                       Aufbau (Pflichtordner skills/, capabilities/, references/), Verbote, Ladereihenfolge
+├── skills/experte_bauen.md                  Ablauf: Auftrag prüfen, Dateien anlegen, registrieren, prüfen
+├── capabilities/vorlagen.md                 Vorlagen: Prime Directive, Agenten-Datei, CSV-Zeile, Rückmeldung
+├── references/ordner_rollen.md              Zweck der Pflichtordner, Zuordnungsregel, Haupt- vs. Subagent
+└── builder/agent-builder.md                 Sub-Rolle builder (sonnet, schreibt nur in agent_protocols/ und .claude/agents/): baut neue Experten
+agent_protocols/expert.csv                   Katalog aller Experten (ID, Name, Ordner, Rolle, Sub-Rollen, Modell, Werkzeuge, Berechtigung, Status)
 opencode.json           Instruction-Bündel: Reihenfolge der Ladeschritte (Quelle für §2)
 
 web/index.html          Werkzeugleiste (Tabs Status/Canvas, Wortart-Filter, Linienstil, Kantenstatus), Dashboard `#dash`, Fenster-Vorlage mit 4 Ankern (Slot 0)
@@ -102,6 +117,17 @@ Ordner/Package entsteht erst mit echtem Code (Prime Directive §9.2), nie leer a
 | go_expert | 5b | `go_expert/references/PROTOKOLL.md` | ja |
 | go_expert | 6 | `architecture_manifest.md` | ja |
 | go_expert | 7 | `main.go`, `devagent/devagent.go`, `web/*.js` (Abgleich) | ja |
+| doc_expert | 0 | `doc_expert/prime_directive.md` | ja, für jede Sub-Rolle |
+| doc_expert | 1 | `doc_expert/skills/git_lesen.md` | ja |
+| doc_expert | 2 | `doc_expert/capabilities/artefakt_formate.md` | ja |
+| doc_expert | 3 | `doc_expert/references/bereiche.md` | nur writer |
+| doc_expert/writer | 4 | `doc_expert/writer/commit-writer.md` (über `.claude/agents/`) | ja |
+| doc_expert/protokoll | 4 | `doc_expert/protokoll/protokollant.md` (über `.claude/agents/`) | ja |
+| agent_expert | 0 | `agent_expert/prime_directive.md` | ja |
+| agent_expert | 1 | `agent_expert/skills/experte_bauen.md` | ja |
+| agent_expert | 2 | `agent_expert/capabilities/vorlagen.md` | ja |
+| agent_expert | 3 | `agent_expert/references/ordner_rollen.md` | ja |
+| agent_expert/builder | 4 | `agent_expert/builder/agent-builder.md` (über `.claude/agents/`) | ja |
 
 Zur Laufzeit von `main.go`:
 

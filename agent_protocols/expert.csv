@@ -1,0 +1,4 @@
+ID,Name,Ordner,Rolle,Sub-Rollen,Modell,Werkzeuge,Berechtigung,Status
+1,go_expert,agent_protocols/go_expert,Full-Stack-Entwicklung Go und JavaScript,-,Hauptmodell der Sitzung,alle,schreibt Code nach Freigabe,aktiv
+2,doc_expert,agent_protocols/doc_expert,Text-Artefakte aus Git,writer|protokoll,haiku,Bash|Read,nur lesen,aktiv
+3,agent_expert,agent_protocols/agent_expert,Baut neue Experten nach Bauplan,builder,sonnet,Bash|Read|Write|Edit,schreibt in agent_protocols/ und .claude/agents/,aktiv
