@@ -169,6 +169,8 @@ func serve() {
 	mux.HandleFunc("GET /api/words", handleWords)
 	mux.HandleFunc("GET /api/eco", handleEcoGet)
 	mux.HandleFunc("PUT /api/eco", handleEcoPut)
+	mux.HandleFunc("GET /api/chat/models", handleChatModels)
+	mux.HandleFunc("POST /api/chat", handleChat)
 	mux.HandleFunc("/api/", handleAPIFallback)
 	panic(http.ListenAndServe(":8000", mux))
 }

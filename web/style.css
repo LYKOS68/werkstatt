@@ -125,3 +125,27 @@ body[data-view="home"] #home { display: flex; }
 .app:hover, .app:focus-visible { transform: translateY(-2px); box-shadow: 0 0 0 1px var(--neon), 0 0 22px rgb(255 42 58 / .5); outline: none; }
 .app-name { font-size: 28px; color: var(--neon); letter-spacing: 2px; }
 .app-desc { color: var(--muted); }
+
+/* KI-Zentrale on HOME: terminal panel, the AI answer keeps its line breaks. */
+#home { overflow-y: auto; justify-content: flex-start; }
+.chat {
+  display: flex; flex-direction: column; width: min(760px, 100%); height: min(440px, 55vh); margin-top: 28px; text-align: left;
+  background: rgb(5 3 3 / .9); border: 1px solid var(--accent); border-radius: 2px; box-shadow: var(--glow); flex-shrink: 0;
+}
+.chat-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: linear-gradient(to bottom, rgb(193 18 31 / .18), transparent); }
+.chat-title { color: var(--neon); letter-spacing: 2px; text-shadow: 0 0 6px rgb(255 42 58 / .7); }
+#chat-provider { font: inherit; max-width: 100%; padding: 2px 6px; border: 1px solid var(--line); border-radius: 2px; background: var(--chip); color: var(--fg); }
+.chat-log { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.msg { white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg b { font-weight: 400; color: var(--muted); }
+.msg.me { color: var(--fg); }
+.msg.ai { color: #ffd2d2; }
+.msg.ai b { color: var(--neon); }
+.msg.sys { color: var(--muted); font-style: normal; }
+.msg.err { color: var(--verb); }
+.chat-form { display: flex; gap: 8px; padding: 8px; border-top: 1px solid var(--line); }
+#chat-input { flex: 1; min-width: 0; resize: none; font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 2px; background: var(--chip); color: var(--fg); }
+#chat-input:focus { outline: 1px solid var(--neon); box-shadow: 0 0 10px rgb(255 42 58 / .35); }
+#chat-send { padding: 0 16px; border: 1px solid var(--accent); border-radius: 2px; background: var(--accent); color: #fff; letter-spacing: 1px; }
+#chat-send:hover:not(:disabled) { box-shadow: 0 0 12px rgb(255 42 58 / .6); }
+#chat-send:disabled { opacity: .5; cursor: progress; }

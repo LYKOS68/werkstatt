@@ -55,3 +55,27 @@ Ziel: Eine zentrale Entwicklungszentrale mit minimalem Umbau.
 - Rückwege: Die Adresse merkt den Bereich (`#home`, `#rap`). Neu laden und der Zurück-Knopf des Browsers funktionieren.
 - Suche, Filter, Kanten- und Zoom-Knöpfe erscheinen nur im Rap-Bereich. Die toten Ökosystem-Knöpfe sind ausgeblendet, der Reiter Ökosystem bleibt ohne Wirkung bis Schritt 5.
 - Geprüft: Server liefert Seite und Skript aus, `app.js` ohne Syntaxfehler. Im Browser angesehen: noch nicht.
+- Nachtrag: vom User freigegeben und committet (`4677e05`).
+
+## Runde 2: KI-Anbieter und Chat (zweiter 5-Schritte-Plan vom User)
+Kurzfassung des Plans: Schritt 2 übernehmen → OpenCode und Antigravity für einfache Aufgaben → OpenCode mit freier Modellwahl (auch Hermes Nous, Claude) → Claude-CLI nur für Schweres → radikal reduzieren, jeden Aufruf echt testen.
+
+### Stand der Anbieter (echt geprüft am 2026-12-05)
+- **OpenCode** 1.19.0: läuft. Zwölf kostenlose Modelle (`opencode/…-free`, `big-pickle`). Testfrage nach der Server-Datei: Antwort „main.go“ in 23,5 s.
+- **Claude-CLI**: läuft. Gleiche Testfrage: „main.go“ in 13,5 s. Kostet Tokens aus dem Abo.
+- **Antigravity** (`agy`): Der Aufruf funktioniert, aber das Google-Konto ist noch nicht freigeschaltet („account is not eligible … verify your account“). Muss der User einmal im Browser bestätigen.
+- **Hermes Nous / Claude über OpenCode**: In OpenCode ist dafür noch kein Anbieter eingerichtet. Braucht einen Zugang (z. B. API-Schlüssel), offen.
+
+### Chat umgesetzt (noch nicht committet)
+- HOME hat jetzt das Fenster **KI-ZENTRALE** unter der RAP-LAB-Kachel. Auswahl: Auto (kostenlos über OpenCode), jedes OpenCode-Modell, Antigravity, Claude (als teuer markiert).
+- Kostenregel: Auto geht immer an das kostenlose OpenCode. Claude läuft nur, wenn man es ausdrücklich auswählt.
+- Nur Beratung: Jede KI läuft in ihrem Planungsmodus und bekommt den Hinweis, nichts zu ändern. Ausführen kommt erst mit der Freigabe-Schleife.
+- Sicherheit: Der Chat antwortet nur auf demselben Gerät (localhost). Andere Geräte im WLAN bekommen eine Absage, weil der Chat Programme auf diesem Rechner startet.
+- Neue Dateien: `chat.go` (Server), `web/chat.js` (Fenster). Geändert: `main.go` (zwei neue Adressen), `web/index.html`, `web/style.css`.
+- Geprüft mit einem kurzen Test direkt am Server-Code: Fremdes Gerät → abgelehnt, leere Nachricht → abgelehnt, Modellliste → 12 Modelle, Auto und Claude → richtige Antwort. Im Browser angesehen: noch nicht, weil auf Port 8000 der alte Server des Users lief.
+
+### Hermes geklärt (2026-12-05)
+- Das alte Agent-Fenster (`devagent/`, entfernt in `f26a285`) rief OpenCode nur mit OpenCode-eigenen Modellen auf (`big-pickle`, `deepseek-…-free`). Hermes war dort nicht über OpenCode angebunden, in `opencode.json` stand kein Schlüssel.
+- Hermes ist ein eigenes Programm auf dem Gerät: **Hermes Agent** v0.20.1, Anbieter Nous Portal, Modell `deepseek/deepseek-v4-pro-0813`. Es meldet sich per Login an, nicht mit einem festen Schlüssel.
+- Echter Test `hermes chat -Q -q …`: „No access token found for Nous Portal login“. Der Login ist abgelaufen, der User muss `hermes model` einmal neu ausführen.
+- Vorschlag: Hermes als eigene vierte Auswahl in die KI-ZENTRALE, statt einen Schlüssel in OpenCode zu kopieren.
