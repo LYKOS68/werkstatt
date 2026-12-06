@@ -1,0 +1,21 @@
+# build
+/dist/
+*.exe
+*.test
+# runtime data (never commit)
+/lykos-data/
+*.db
+*.db-wal
+*.db-shm
+instance.json
+lykos-fatal.log
+window-profile/
+# secrets / private
+.env
+.env.*
+*.key
+*.pem
+/private/
+# editor
+.vscode/
+.idea/

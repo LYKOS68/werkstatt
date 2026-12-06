@@ -1,0 +1,8 @@
+/build/
+*.exe
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+.env
+frontend/wailsjs/
