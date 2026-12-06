@@ -2,6 +2,7 @@
 import { getAll } from './api.js'
 import { families, match } from './rhyme.js'
 import { createCanvas } from './canvas.js'
+import { initEco } from './eco.js'
 
 const $ = s => document.querySelector(s)
 const world = $('#world'), statusLine = $('#status'), input = $('#q')
@@ -14,19 +15,33 @@ const EDGE_RESULT = { connected: 'verbunden', released: 'gelöst' }
 let cls = 'all'
 
 // VIEWS lists the reachable areas; the URL hash picks one, so reload and the browser back button keep working.
-// HOME is the start page; RAP stays loaded underneath, so switching back keeps zoom, search and edges.
-const VIEWS = ['home', 'rap']
+// HOME is the start page; RAP and ECO stay loaded underneath, so switching back keeps zoom, search and edges.
+const VIEWS = ['home', 'rap', 'eco']
+const EDGE_STATE_DEFAULT = { status: 'idle', count: 0 }
+let eco = null
+const activeCanvas = () => (document.body.dataset.view === 'eco' && eco ? eco.canvas : canvas)
+const showEdgeInfo = ({ status, count, result }) => {
+  const edgeState = $('#edge-state')
+  const base = `${count} ${count === 1 ? 'Kante' : 'Kanten'}`
+  edgeState.textContent = EDGE_STATE[status] ?? (EDGE_RESULT[result] ? `${base} · ${EDGE_RESULT[result]}` : base)
+  edgeState.dataset.status = status
+  $('#edge-clear').disabled = !count
+}
 const showView = () => {
   const view = VIEWS.find(v => `#${v}` === location.hash) ?? 'home'
   document.body.dataset.view = view
-  for (const b of $('#tabs').children) if (b.dataset.tab !== 'eco') b.setAttribute('aria-pressed', b.dataset.tab === view)
+  for (const b of $('#tabs').children) b.setAttribute('aria-pressed', String(b.dataset.tab === view))
+  if (view === 'eco' && eco) eco.onShow()
+  const c = activeCanvas()
+  if (c?.edgeState) showEdgeInfo(c.edgeState())
 }
-// onTabClick: delegated on #tabs; Ökosystem is not wired yet and stays without effect.
+// onTabClick: delegated on #tabs.
 $('#tabs').addEventListener('click', e => {
   const tab = e.target.closest('button')?.dataset.tab
   if (VIEWS.includes(tab)) location.hash = tab
 })
 addEventListener('hashchange', showView)
+eco = initEco({ onEdges: info => { if (document.body.dataset.view === 'eco') showEdgeInfo(info) } })
 showView()
 
 // html builds one window body as a single string, so each render costs one DOM write per window.
@@ -101,15 +116,11 @@ try {
     renderWindows(wins)
   })
 
-  // Edge controls: line style for new edges, status from the canvas connection manager.
-  const edgeState = $('#edge-state')
-  $('#line-style').addEventListener('change', e => canvas.setLineStyle(e.target.value))
-  $('#edge-clear').addEventListener('click', () => canvas.clearEdges())
-  canvas.onEdges(({ status, count, result }) => {
-    const base = `${count} ${count === 1 ? 'Kante' : 'Kanten'}`
-    edgeState.textContent = EDGE_STATE[status] ?? (EDGE_RESULT[result] ? `${base} · ${EDGE_RESULT[result]}` : base)
-    edgeState.dataset.status = status
-    $('#edge-clear').disabled = !count
+  // Edge controls: line style for new edges, status from the active canvas connection manager.
+  $('#line-style').addEventListener('change', e => activeCanvas().setLineStyle(e.target.value))
+  $('#edge-clear').addEventListener('click', () => activeCanvas().clearEdges())
+  canvas.onEdges(info => {
+    if (document.body.dataset.view === 'rap') showEdgeInfo(info)
   })
 
   // onSearchInput re-renders at most once per frame.
@@ -136,7 +147,11 @@ try {
     const win = wins.find(w => w.data.id === e.target.dataset.id)
     if (win) canvas.focus(win.el)
   })
-  const zoom = { in: () => canvas.zoomBy(1.25), out: () => canvas.zoomBy(0.8), fit: () => canvas.fit() }
+  const zoom = {
+    in: () => activeCanvas().zoomBy(1.25),
+    out: () => activeCanvas().zoomBy(0.8),
+    fit: () => activeCanvas().fit(),
+  }
   // onZoomClick: delegated on .zoom.
   $('.zoom').addEventListener('click', e => zoom[e.target.dataset.zoom]?.())
 } catch (err) {

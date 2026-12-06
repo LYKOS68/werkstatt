@@ -389,6 +389,29 @@ export function createCanvas(viewport, world, map, { store = STORE, onMove = () 
       emitEdges('released')
     },
 
+    // clear removes all window elements from the DOM without deleting saved edges.
+    clear() {
+      for (const el of wins.keys()) el.remove()
+      wins.clear()
+      byId.clear()
+      update()
+    },
+
+    // refresh re-reads window dimensions after a hidden viewport becomes visible.
+    refresh() {
+      for (const [el, r] of wins) {
+        if (el.offsetWidth > 0 && el.offsetHeight > 0) {
+          r.w = el.offsetWidth
+          r.h = el.offsetHeight
+        }
+      }
+      syncSlots()
+      onResize()
+    },
+
+    // getEdges returns the current edge list and setLineStyle/clearEdges control it.
+    edgeState() { return { status, count: edges.length } },
+
     // center returns the world point in the middle of the free area, where new windows appear.
     center() { const a = area(); return toWorld(a.x + a.w / 2, a.y + a.h / 2) },
 

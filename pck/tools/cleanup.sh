@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+SCRIPT_PATH="${BASH_SOURCE[0]:-$0}"
+SCRIPT_DIR="$(cd "$(dirname "${SCRIPT_PATH}")" && pwd -P)"
 TARGET_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd -P)"
-SELF_PATH="${SCRIPT_DIR}/$(basename "${BASH_SOURCE[0]}")"
+if [[ "${SCRIPT_DIR}" == "${TARGET_ROOT}" ]]; then
+  SELF_REL="./$(basename "${SCRIPT_PATH}")"
+else
+  SELF_REL="./${SCRIPT_DIR#"${TARGET_ROOT}/"}/$(basename "${SCRIPT_PATH}")"
+fi
 
 if [[ ! -d "${TARGET_ROOT}" ]]; then
   echo "Fehler: Zielverzeichnis nicht gefunden: ${TARGET_ROOT}" >&2
@@ -26,14 +31,26 @@ echo "--- [1/4] Leere Dateien entfernen ---"
 find . \
   -not -path './.git' \
   -not -path './.git/*' \
+  -not -path './grindoff-archiv' \
+  -not -path './grindoff-archiv/*' \
+  -not -path './.user' \
+  -not -path './.user/*' \
+  -not -path '*/node_modules' \
+  -not -path '*/node_modules/*' \
   -type f -empty \
-  ! -path "./${SELF_PATH#"${TARGET_ROOT}/"}" \
+  ! -path "${SELF_REL}" \
   -print -delete
 
 echo "--- [2/4] Temporaere Dateien und Backups entfernen ---"
 find . \
   -not -path './.git' \
   -not -path './.git/*' \
+  -not -path './grindoff-archiv' \
+  -not -path './grindoff-archiv/*' \
+  -not -path './.user' \
+  -not -path './.user/*' \
+  -not -path '*/node_modules' \
+  -not -path '*/node_modules/*' \
   -type f \( \
     -name '*.tmp' -o \
     -name '*.bak' -o \
@@ -45,7 +62,7 @@ find . \
     -name 'Thumbs.db' -o \
     -name 'desktop.ini' \
   \) \
-  ! -path "./${SELF_PATH#"${TARGET_ROOT}/"}" \
+  ! -path "${SELF_REL}" \
   -print -delete
 
 echo "--- [3/4] Eindeutige Duplikate pruefen und loeschen ---"
@@ -54,16 +71,14 @@ FILE_LIST="$(mktemp)"
 trap 'rm -f "${TMP_MAP}" "${FILE_LIST}"' EXIT
 
 find . \
-  -not -path './.git' \
-  -not -path './.git/*' \
-  -type f | LC_ALL=C sort > "${FILE_LIST}"
+  \( -path './.git' -o -path './.git/*' -o -path './grindoff-archiv' -o -path './grindoff-archiv/*' -o -path './.user' -o -path './.user/*' -o -path '*/node_modules' -o -path '*/node_modules/*' \) -prune -o \
+  -type f -print | LC_ALL=C sort > "${FILE_LIST}"
 
 while IFS= read -r file; do
   [[ -z "${file}" ]] && continue
   [[ -e "${file}" ]] || continue
 
-  abs_file="$(cd "$(dirname "${file}")" && pwd -P)/$(basename "${file}")"
-  if [[ "${abs_file}" == "${SELF_PATH}" ]] || [[ ! -s "${file}" ]]; then
+  if [[ "${file}" == "${SELF_REL}" ]] || [[ ! -s "${file}" ]]; then
     continue
   fi
 
@@ -79,6 +94,5 @@ done < "${FILE_LIST}"
 
 echo "--- [4/4] Dateien aelter als 30 Tage (nur Liste, kein Loeschen) ---"
 find . \
-  -not -path './.git' \
-  -not -path './.git/*' \
+  \( -path './.git' -o -path './.git/*' -o -path './grindoff-archiv' -o -path './grindoff-archiv/*' -o -path './.user' -o -path './.user/*' -o -path '*/node_modules' -o -path '*/node_modules/*' \) -prune -o \
   -type f -mtime +30 -print | LC_ALL=C sort

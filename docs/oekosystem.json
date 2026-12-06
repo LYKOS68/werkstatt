@@ -1,0 +1,33 @@
+{
+  "workspaces": [],
+  "cards": [
+    {
+      "id": "agent-mxbxearq-nfz2",
+      "kind": "agent",
+      "title": "Neuer AGENT",
+      "text": "",
+      "status": "aktiv",
+      "x": -145,
+      "y": -161
+    },
+    {
+      "id": "skill-mxbxebdq-d8cb",
+      "kind": "skill",
+      "title": "Neuer SKILL",
+      "text": "",
+      "status": "aktiv",
+      "x": -145,
+      "y": -146
+    },
+    {
+      "id": "plugin-mxbxebrq-0kgo",
+      "kind": "plugin",
+      "title": "Neuer PLUGIN",
+      "text": "",
+      "status": "aktiv",
+      "x": -145,
+      "y": -146
+    }
+  ],
+  "bots": []
+}

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -342,8 +343,11 @@ func handleChat(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	cmd := exec.CommandContext(ctx, p.bin, p.args(model, prompt, write, session)...)
 	cmd.Stdin = nil
-	// WaitDelay frees the lock 5 s after a cancel or timeout even when helper processes of the CLI
-	// (OpenCode leaves some) still hold the output open; without it chatMu could stay locked forever.
+	// On timeout or "Stopp" kill the whole process tree: the npm wrapper alone would die, its CLI child
+	// would keep the output pipe open and the chat would stay locked forever ("arbeitet noch").
+	cmd.Cancel = func() error {
+		return exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid)).Run()
+	}
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	run := p.parse(out)
@@ -362,6 +366,9 @@ func handleChat(w http.ResponseWriter, r *http.Request) {
 	res := map[string]any{"ticket": t}
 	if proj != nil {
 		projectMu.Lock()
+		if fresh, err := loadProject(proj.ID); err == nil {
+			proj = fresh
+		}
 		if run.Session != "" {
 			proj.Sessions[route] = run.Session
 		}

@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+SCRIPT_PATH="${BASH_SOURCE[0]:-$0}"
+SCRIPT_DIR="$(cd "$(dirname "${SCRIPT_PATH}")" && pwd -P)"
 TARGET_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd -P)"
-SELF_PATH="${SCRIPT_DIR}/$(basename "${BASH_SOURCE[0]}")"
+if [[ "${SCRIPT_DIR}" == "${TARGET_ROOT}" ]]; then
+  SELF_REL="./$(basename "${SCRIPT_PATH}")"
+else
+  SELF_REL="./${SCRIPT_DIR#"${TARGET_ROOT}/"}/$(basename "${SCRIPT_PATH}")"
+fi
 
 MAX_KB="${MAX_KB:-500}"
 if ! [[ "${MAX_KB}" =~ ^[0-9]+$ ]] || [[ "${MAX_KB}" -le 0 ]]; then
@@ -51,11 +56,8 @@ TMP_EXT_AGG="$(mktemp)"
 trap 'rm -f "${TMP_FILES}" "${TMP_ALL}" "${TMP_SORTED}" "${TMP_DIR_AGG}" "${TMP_EXT_AGG}"' EXIT
 
 find . \
-  -not -path './.git' \
-  -not -path './.git/*' \
-  -not -path '*/node_modules' \
-  -not -path '*/node_modules/*' \
-  -type f | LC_ALL=C sort > "${TMP_FILES}"
+  \( -path './.git' -o -path './.git/*' -o -path './grindoff-archiv' -o -path './grindoff-archiv/*' -o -path './.user' -o -path './.user/*' -o -path '*/node_modules' -o -path '*/node_modules/*' \) -prune -o \
+  -type f -print | LC_ALL=C sort > "${TMP_FILES}"
 
 TOTAL_FILES=0
 TOTAL_BYTES=0
@@ -65,8 +67,7 @@ while IFS= read -r file; do
   [[ -z "${file}" ]] && continue
   [[ -f "${file}" ]] || continue
 
-  abs_file="$(cd "$(dirname "${file}")" && pwd -P)/$(basename "${file}")"
-  if [[ "${abs_file}" == "${SELF_PATH}" ]]; then
+  if [[ "${file}" == "${SELF_REL}" ]]; then
     continue
   fi
 

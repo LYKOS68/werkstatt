@@ -23,6 +23,15 @@
   <nav id="jump" class="rap-only" aria-label="Zu Vokal springen"></nav>
   <nav id="pos" class="seg rap-only" aria-label="Wortart"></nav>
   <div id="eco-bar" class="eco-only">
+    <nav id="eco-tabs" class="seg" aria-label="Ökosystem-Bereich">
+      <button data-eco-tab="plan" aria-pressed="true">Planung</button>
+      <button data-eco-tab="bots" aria-pressed="false">Bots</button>
+      <button data-eco-tab="canvas" aria-pressed="false">Visualisierung</button>
+      <button data-eco-tab="catalog" aria-pressed="false">Katalog</button>
+      <button data-eco-tab="monitor" aria-pressed="false">Monitoring</button>
+    </nav>
+    <button id="eco-add-ws">+ Workspace</button>
+    <button id="eco-add-proj">+ Projekt</button>
     <button data-add="agent"><i class="dot" data-kind="agent"></i>+ Agent</button>
     <button data-add="skill"><i class="dot" data-kind="skill"></i>+ Skill</button>
     <button data-add="plugin"><i class="dot" data-kind="plugin"></i>+ Plugin</button>
@@ -43,13 +52,13 @@
     <button data-zoom="fit">Alles</button>
     <button data-zoom="in" aria-label="Vergrößern">+</button>
   </div>
-  <button id="chat-toggle" class="chat-toggle" aria-pressed="false" aria-controls="chat" title="KI-Zentrale öffnen/schließen">KI</button>
 </header>
 <section id="home" aria-label="HOME">
   <img class="home-wolf" src="wolf.svg" alt="" width="160" height="150">
   <h1>LYKOS-OS</h1>
   <p class="home-sub">ÖKÖSYSTEM · BUISSNESS-STUDIO · RAP-LAB</p>
   <nav class="home-apps" aria-label="Bereiche">
+    <a class="app" href="#eco"><span class="app-name">ÖKOSYSTEM</span><span class="app-desc">Workspaces · Tickets · Katalog · Monitoring</span></a>
     <a class="app" href="#rap"><span class="app-name">RAP-LAB</span><span class="app-desc">Reimarchiv: Einsilber nach Vokal</span></a>
   </nav>
 </section>
@@ -57,6 +66,7 @@
   <canvas id="map" class="map" aria-hidden="true"></canvas>
   <div id="world" class="world"></div>
 </div>
+<section id="eco-panel" class="eco-panel eco-only" aria-label="Ökosystem"></section>
 <div id="eco-viewport" class="viewport">
   <canvas id="eco-map" class="map" aria-hidden="true"></canvas>
   <div id="eco-world" class="world"></div>
@@ -79,7 +89,7 @@
         <option value="claude">Standardmodell</option>
       </optgroup>
     </select>
-    <button id="chat-close" class="chat-close" aria-label="KI-Zentrale schließen">×</button>
+    <button id="chat-toggle" class="chat-toggle" aria-pressed="false" aria-controls="chat" title="KI-Zentrale ein-/ausklappen">+</button>
   </header>
   <div class="chat-project">
     <select id="chat-project" aria-label="Projekt">
@@ -94,15 +104,43 @@
   <form id="chat-form" class="chat-form">
     <textarea id="chat-input" rows="2" placeholder="Anweisung an die KI …" aria-label="Nachricht"></textarea>
     <button id="chat-send">Senden</button>
+    <button id="chat-stop" type="button" disabled>Stop</button>
   </form>
 </section>
 <p id="status">Lade Listen …</p>
 <template id="card-tpl">
   <article class="win card">
-    <header class="win-head"><i class="dot"></i><span class="card-kind"></span><button class="card-del" title="Karte löschen" aria-label="Karte löschen">×</button></header>
+    <header class="win-head"><i class="dot"></i><span class="card-kind"></span><span class="card-badge"></span><button class="card-del" title="Karte löschen" aria-label="Karte löschen">×</button></header>
     <div class="win-body">
       <input class="card-title" placeholder="Name" aria-label="Name">
+      <div class="card-meta">
+        <select class="card-status" aria-label="Status">
+          <option value="aktiv">aktiv</option>
+          <option value="geplant">geplant</option>
+          <option value="pausiert">pausiert</option>
+        </select>
+        <input class="card-provider" placeholder="Provider / Tool" aria-label="Provider">
+      </div>
       <textarea class="card-text" placeholder="Beschreibung, Prompt, Notizen …" aria-label="Text"></textarea>
+      <input class="card-source" placeholder="Pfad, Befehl oder Quelle" aria-label="Quelle">
+    </div>
+    <span class="anchor" data-side="top" data-slot="0"></span><span class="anchor" data-side="right" data-slot="0"></span>
+    <span class="anchor" data-side="bottom" data-slot="0"></span><span class="anchor" data-side="left" data-slot="0"></span>
+  </article>
+</template>
+<template id="proj-node-tpl">
+  <article class="win card proj-node">
+    <header class="win-head"><i class="dot" data-kind="project"></i><span class="card-kind">PROJEKT</span><span class="proj-node-count"></span></header>
+    <div class="win-body">
+      <h3 class="proj-node-title"></h3>
+      <p class="proj-node-ws"></p>
+      <p class="proj-node-goal"></p>
+      <div class="proj-node-bar"><span class="proj-node-fill"></span></div>
+      <p class="proj-node-meta"></p>
+      <div class="proj-node-actions">
+        <button type="button" class="proj-open-plan">Planen</button>
+        <button type="button" class="proj-open-chat">Chat</button>
+      </div>
     </div>
     <span class="anchor" data-side="top" data-slot="0"></span><span class="anchor" data-side="right" data-slot="0"></span>
     <span class="anchor" data-side="bottom" data-slot="0"></span><span class="anchor" data-side="left" data-slot="0"></span>

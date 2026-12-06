@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+SCRIPT_PATH="${BASH_SOURCE[0]:-$0}"
+SCRIPT_DIR="$(cd "$(dirname "${SCRIPT_PATH}")" && pwd -P)"
 TARGET_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd -P)"
-SELF_PATH="${SCRIPT_DIR}/$(basename "${BASH_SOURCE[0]}")"
+if [[ "${SCRIPT_DIR}" == "${TARGET_ROOT}" ]]; then
+  SELF_REL="./$(basename "${SCRIPT_PATH}")"
+else
+  SELF_REL="./${SCRIPT_DIR#"${TARGET_ROOT}/"}/$(basename "${SCRIPT_PATH}")"
+fi
 
 if [[ ! -d "${TARGET_ROOT}" ]]; then
   echo "Fehler: Zielverzeichnis nicht gefunden: ${TARGET_ROOT}" >&2
@@ -22,7 +27,7 @@ trap 'rm -f "${TMP_FILES}" "${TMP_CANDIDATES}" "${TMP_BROKEN_SYMLINKS}" "${TMP_D
 # 1. Defekte Symlinks suchen
 echo "--- [1/3] Defekte Symlinks pruefen ---"
 find . \
-  \( -path './.git' -o -path './.git/*' -o -path '*/node_modules' -o -path '*/node_modules/*' \) -prune -o \
+  \( -path './.git' -o -path './.git/*' -o -path './grindoff-archiv' -o -path './grindoff-archiv/*' -o -path './.user' -o -path './.user/*' -o -path '*/node_modules' -o -path '*/node_modules/*' \) -prune -o \
   -xtype l -print | LC_ALL=C sort > "${TMP_BROKEN_SYMLINKS}"
 
 BROKEN_SYMLINK_COUNT=0
@@ -34,7 +39,7 @@ done < "${TMP_BROKEN_SYMLINKS}"
 
 # 2. Relevante Text-/Code-/Doku-/Web-/Config-Dateien erfassen
 find . \
-  \( -path './.git' -o -path './.git/*' -o -path '*/node_modules' -o -path '*/node_modules/*' \) -prune -o \
+  \( -path './.git' -o -path './.git/*' -o -path './grindoff-archiv' -o -path './grindoff-archiv/*' -o -path './.user' -o -path './.user/*' -o -path '*/node_modules' -o -path '*/node_modules/*' \) -prune -o \
   -type f \( \
     -name '*.go' -o \
     -name '*.md' -o \
@@ -64,8 +69,7 @@ while IFS= read -r file; do
   [[ -z "${file}" ]] && continue
   [[ -f "${file}" ]] || continue
 
-  abs_file="$(cd "$(dirname "${file}")" && pwd -P)/$(basename "${file}")"
-  if [[ "${abs_file}" == "${SELF_PATH}" ]]; then
+  if [[ "${file}" == "${SELF_REL}" ]]; then
     continue
   fi
 

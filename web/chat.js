@@ -1,20 +1,20 @@
 // KI-Zentrale: sends one instruction to the chosen CLI via POST /api/chat and shows the answer.
 // Mode "Beraten" only reads, mode "Ändern" lets the CLI edit project files and lists what changed.
 const $ = s => document.querySelector(s)
-const chat = $('#chat'), log = $('#chat-log'), form = $('#chat-form'), input = $('#chat-input'), pick = $('#chat-provider'), send = $('#chat-send'), modeBox = $('#chat-mode')
-const toggle = $('#chat-toggle'), close = $('#chat-close')
+const chat = $('#chat'), log = $('#chat-log'), form = $('#chat-form'), input = $('#chat-input'), pick = $('#chat-provider'), send = $('#chat-send'), stop = $('#chat-stop'), modeBox = $('#chat-mode')
+const toggle = $('#chat-toggle')
 const NAMES = { opencode: 'OpenCode', agy: 'Antigravity', claude: 'Claude' }
 
 // Panel is global (outside #home) so it can open on any view; state is remembered.
+// Collapsed it docks centered at the bottom as a slim bar, expanded it shows the chat.
 const setOpen = open => {
   chat.classList.toggle('is-collapsed', !open)
   toggle.setAttribute('aria-pressed', String(open))
-  toggle.textContent = open ? 'KI ×' : 'KI'
+  toggle.textContent = open ? '−' : '+'
   try { localStorage.setItem('lykos.chat.open', open ? '1' : '0') } catch {}
   if (open) input.focus()
 }
 toggle.addEventListener('click', () => setOpen(chat.classList.contains('is-collapsed')))
-close.addEventListener('click', () => setOpen(false))
 try { if (localStorage.getItem('lykos.chat.open') === '1') setOpen(true) } catch {}
 
 // say appends one message; kind is "me", "ai", "sys", "err", "files" or "meter". textContent keeps AI output from becoming HTML.
@@ -92,6 +92,21 @@ const loadProjects = async select => {
 }
 projectPick.addEventListener('change', loadProject)
 
+window.addEventListener('lykos:projects-changed', e => {
+  if (e.detail?.fromChat) return
+  loadProjects(e.detail?.id || projectPick.value)
+})
+
+window.addEventListener('lykos:open-chat-project', async e => {
+  const { projectId, prompt: text } = e.detail || {}
+  if (projectId) await loadProjects(projectId)
+  setOpen(true)
+  if (text) {
+    input.value = text
+    input.focus()
+  }
+})
+
 $('#chat-new').addEventListener('click', async () => {
   const title = prompt('Projektname (großer Zielbereich):')?.trim()
   if (!title) return
@@ -100,17 +115,21 @@ $('#chat-new').addEventListener('click', async () => {
   const data = await res.json()
   if (!res.ok) return say('err', '! ', data.error ?? `Fehler ${res.status}`)
   await loadProjects(data.id)
+  window.dispatchEvent(new CustomEvent('lykos:projects-changed', { detail: { id: data.id, fromChat: true } }))
 })
 
+let running = null
 const ask = async message => {
   const { provider, model } = choice()
   const m = mode()
   const project = projectPick.value
   const label = provider === 'auto' ? 'Auto → Big Pickle' : NAMES[provider]
   const wait = say('sys', '', `${label} ${m === 'write' ? 'arbeitet an den Dateien' : 'denkt nach'} …`)
+  running = new AbortController()
   send.disabled = true
+  stop.disabled = false
   try {
-    const res = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider, model, message, mode: m, project }) })
+    const res = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider, model, message, mode: m, project }), signal: running.signal })
     const data = await res.json()
     wait.remove()
     if (!res.ok) return say('err', '! ', data.error ?? `Fehler ${res.status}`)
@@ -119,13 +138,18 @@ const ask = async message => {
       setCount(data.ticket.nr, data.min_tickets)
       projectPick.selectedOptions[0].textContent = projectPick.selectedOptions[0].textContent.replace(/\d+\/(\d+)$/, `${data.ticket.nr}/$1`)
     }
+    window.dispatchEvent(new CustomEvent('lykos:projects-changed', { detail: { id: project, fromChat: true } }))
   } catch (err) {
     wait.remove()
+    if (err.name === 'AbortError') return say('sys', '', 'Abgebrochen.')
     say('err', '! ', `Server nicht erreichbar: ${err.message}`)
   } finally {
+    running = null
     send.disabled = false
+    stop.disabled = true
   }
 }
+stop.addEventListener('click', () => running?.abort())
 
 form.addEventListener('submit', e => {
   e.preventDefault()

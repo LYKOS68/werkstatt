@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+SCRIPT_PATH="${BASH_SOURCE[0]:-$0}"
+SCRIPT_DIR="$(cd "$(dirname "${SCRIPT_PATH}")" && pwd -P)"
 TARGET_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd -P)"
 
 if [[ ! -d "${TARGET_ROOT}" ]]; then
@@ -24,7 +25,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h|--help)
-      echo "Nutzung: ./sync-push.sh [-m \"Commit-Nachricht\"] [Commit-Nachricht]"
+      echo "Nutzung: ./pck/tools/sync-push.sh [-m \"Commit-Nachricht\"] [Commit-Nachricht]"
       exit 0
       ;;
     *)
