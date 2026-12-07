@@ -1,2 +1,14 @@
-# compiled binary (go build)
-/werkstatt
+# Runtime data must never enter source control.
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.exe
+*.test
+*.syso
+*.log
+# Wails output is produced only in the isolated staging directory.
+build/
+frontend/wailsjs/
+node_modules/
+.DS_Store

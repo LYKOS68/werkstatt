@@ -1,0 +1,40 @@
+LYKOS-PRO5 – Messen über Zeit
+
+„Vision ohne Prüfung ist Illusion. Logik ohne Vision ist Stillstand. Wahrheit verbindet beide. Ein gespeicherter Wahrheitsanspruch ist noch kein kryptografischer Wahrheitsnachweis.“
+
+WAS DU BEKOMMST
+Eine echte lokale Go-/SQLite-Desktop-App mit WebView2, ohne LLM, Node oder Frontend-Framework. Genau ein vollständiges Mess-Cockpit; zwölf weitere Stationen stehen ausschließlich als PLATZHALTER in der Andockliste. Der Pixel-Wolf und die statische Regentextur sind lokal eingebettet. Rot, Grün, Blau und Lila ändern nur die Akzentfarbe.
+
+SO STARTET DEINE LOKALE CLI
+1. ZIP in einen NEUEN Ordner außerhalb von C:\Users\RPC\Documents\GitHub\LYKOS-OS entpacken. Vorhandene Dateien nicht überschreiben.
+2. Der CLI den englischen Auftrag CLI-UEBERGABE.md geben. Das Skript scripts\build-windows.ps1 baut in einem eigenen neuen Ordner unter %LOCALAPPDATA%\LYKOS-Builds.
+3. Der Build verwendet ausdrücklich GOTOOLCHAIN=go1.24.13 und Wails v2.12.0; dein installiertes Go 1.27 bleibt bestehen. Der Auftrag enthält den genauen go-install-Befehl. Beim erstmaligen Bauen sind Werkzeug-/Moduldownloads nötig; die fertige App arbeitet lokal.
+4. APPDATA wird bereits VOR Wails-Build und Binding-Erzeugung bis einschließlich erstem Teststart in TestAppData umgeleitet. Wails kann main() während der Binding-Erzeugung ausführen. Das Skript wartet auf das Schließen des Testfensters und stellt danach die ursprünglichen Umgebungswerte wieder her.
+5. Das echte Windows-Fenster lokal nach dem Übergabeauftrag prüfen. Erst danach scripts\create-shortcut.ps1 mit dem getesteten EXE-Pfad ausführen. Es erzeugt LYKOS-PRO5.lnk und überschreibt niemals vorhandene Verknüpfungen. Den Bauordner mit der EXE anschließend behalten.
+
+Die separate WebView2-Runtime ist erforderlich; Microsoft Edge als Browser nicht. Bei dir ist die Runtime laut deiner Angabe vorhanden. Das Skript prüft sie und installiert nichts automatisch. Ein nativer Windows-11-Lauf wurde hier nicht ausgeführt; TESTBERICHT.txt trennt bestandene Tests und Cross-Builds vom offenen Windows-Test. Dein bestehendes Repository wurde hier nicht verändert.
+
+SO MISST DU
+„Aktualisieren“ fordert einen bestätigten CORE-Zustand an; es gibt kein Hintergrund-Polling. Jeder ausdrückliche Abruf ist protokolliert. Signale werden validiert, normalisiert, klassifiziert und gezählt. Auch /Text wird NICHT ausgeführt. Ungültige Signale erscheinen als Fehler. Rohtexte werden nicht im Ereignislog gespeichert; ein Digest ist trotzdem keine Anonymisierung.
+
+„Code jetzt messen“ liest ausschließlich den ausdrücklich freigegebenen lokalen Projektordner. Erste Messung = BASELINE, keine angebliche Änderung. Weitere Messungen erkennen hinzugefügte, geänderte und entfernte Dateien anhand ihrer Rohbyte-Hashes; CRLF und LF sind verschieden. Gespeichert werden Pfade, Größen und Hashes, keine Quelltexte. Kein Watcher, keine Quellcodeänderung. Grenzen: 2000 geeignete Dateien, 10000 besuchte Einträge, 32 MiB insgesamt, 2 MiB pro Datei. Symlinks, Sonderdateien und private App-Daten sind ausgeschlossen. Die Messung ist kein atomarer Dateisystem-Snapshot oder Sicherheitsscan.
+
+„SOLL speichern“ verbindet ein Ziel mit einer konkreten Messgröße und einer Mindest-/Höchstgrenze. Ungeprüft = OPEN mit leerem IST, niemals automatisch erfüllt. Zielstände, IST und Zielabstände werden über Zeit gespeichert. Positiver Abstand bedeutet Zielverfehlung, negativer Abstand Reserve. „Reifegrad“ bedeutet nur den Anteil erfüllter selbst konfigurierter Kriterien, nicht Intelligenz oder Produktionsreife. Ohne Kriterien gibt es keinen solchen Messwert. Checks prüfen ausschließlich SQLite und begrenzte CORE-Verträge.
+
+DATEN UND NACHWEIS
+Normale Starts verwenden %APPDATA%\LYKOS-PRO5; Teststarts bleiben getrennt. Ereignisse, Messungen und Ketteneinträge werden nur angehängt. SQL-Regeln verweigern Änderungen und Löschungen. Einstellungen, Session-Enden und Hilfscaches sind keine kryptografischen Belege; angezeigte Check-Ergebnisse stammen aus unveränderlichen Messungen.
+
+„Kette prüfen“ meldet intakt oder den ersten gebrochenen Eintrag. Der Bericht gilt für den geprüften Präfix; die Prüfaktion selbst schreibt den aktuellen Kopf weiter. „Kopf als Text exportieren“ erzeugt eine neue Datei unter exports mit dem geprüften erfassten Kopf, ohne vorhandene Dateien zu ersetzen. Spätere Aktionen ändern den Kopf regulär. Den Export kannst du getrennt und extern in geschützter Git-Historie verankern; die App führt keine Git-Aktion aus.
+
+Die lokale Hash-Kette beweist weder Wahrheit, Urheberschaft noch vertrauenswürdige Zeit. Wer die gesamte Datenbank kontrolliert, kann auch ihre Regeln entfernen und die gesamte Kette neu schreiben oder passende Endstücke abschneiden. Dafür brauchst du einen vorher unabhängig geschützten Anker. Ed25519 bleibt ausschließlich PH-12: PLATZHALTER. Der Kopfexport ist keine Datensicherung.
+
+Der vollständige SQLite-Verlauf wird nicht gekürzt. Sichtbar sind begrenzte Ausschnitte: bis 1000 Punkte je Messreihe, im Diagramm 120, sowie bis 200 Ereignisse/Dateibefunde. Nicht sichtbar heißt nicht gelöscht. Laufende SQLite-/WAL-/SHM-Dateien nicht unüberlegt kopieren oder löschen.
+
+DATEIEN
+CLI-UEBERGABE.md: genauer Bau- und Testauftrag.
+API.md: vollständige Schnittstellen- und Hash-Verträge.
+Anleitung.md: verbindliche Entwicklungsregeln.
+produktionsplan.md: CORE-Umfang und zwölf Ausbau-Tickets.
+TESTBERICHT.txt: tatsächlich ausgeführte Prüfungen und offene Grenzen.
+
+Technische Markdown-Dokumente sind bewusst auf Englisch als verdichtete Befehlsregeln geschrieben. Keine automatischen Commits, Pushes, Selbständerungen oder externen CORE-Aufrufe.

@@ -1,0 +1,15 @@
+[
+  {"id":"cockpit","name":"Messen über Zeit","kind":"live","purpose":"Reale Ein- und Ausgaben, Messhistorie, SOLL–IST, manuelle SHA-Codevergleiche, Checks und lokale Hashkette prüfen.","columns":[],"fields":[]},
+  {"id":"code","name":"Textueller Diff-Editor","kind":"planned","ticket":"PH-01","purpose":"Künftiger textueller Diff-Editor. Manueller SHA-Bestand, Baseline und Änderungsnachweis sind bereits live im Cockpit.","columns":[],"fields":[]},
+  {"id":"rap","name":"Rap-Lab / Reimarchiv","kind":"planned","ticket":"PH-02","purpose":"Eigene Reime und autorisierte Quellen künftig getrennt archivieren und vergleichen.","columns":[],"fields":[]},
+  {"id":"blocks","name":"Fragmente / Bausteine","kind":"planned","ticket":"PH-03","purpose":"Eigene Sprachfragmente künftig erfassen, ordnen und regelbasiert kombinieren.","columns":[],"fields":[]},
+  {"id":"grimoire","name":"Grimoire / Befehlsarchiv","kind":"planned","ticket":"PH-04","purpose":"Befehle, Versionen, Tags und Kontextbeziehungen künftig lokal verwalten.","columns":[],"fields":[]},
+  {"id":"automation","name":"Automationen","kind":"planned","ticket":"PH-05","purpose":"Künftig freigegebene Abläufe mit Dry-Run, Abbruch und Ausführungsnachweis verwalten.","columns":[],"fields":[]},
+  {"id":"goals","name":"Produkte / Ressourcen","kind":"planned","ticket":"PH-06","purpose":"Künftig Produkte, Budgets und Ressourcen mit realistischen Abnahmekriterien planen.","columns":[],"fields":[]},
+  {"id":"sockets","name":"Socket-Anbindungen","kind":"planned","ticket":"PH-07","purpose":"Künftige Socket-Verbindungen mit expliziten Freigabegrenzen. Keine aktive Anbindung.","columns":[],"fields":[]},
+  {"id":"external_api","name":"Externe APIs / Proxys","kind":"planned","ticket":"PH-08","purpose":"Künftige externe API- und Proxy-Anbindungen mit begrenztem Datenabfluss. Nicht aktiv.","columns":[],"fields":[]},
+  {"id":"kernel","name":"Kernel / Modulverkettung","kind":"planned","ticket":"PH-09","purpose":"Künftig deterministische Module über prüfbare Ein- und Ausgabeverträge integrieren.","columns":[],"fields":[]},
+  {"id":"watcher","name":"Watcher / Langzeitanalyse","kind":"planned","ticket":"PH-10","purpose":"Künftige automatische Beobachtung und vertiefte Langzeitanalyse. Manuelles Messen ist bereits live; kein Watcher aktiv.","columns":[],"fields":[]},
+  {"id":"self_improvement","name":"Selbstverbesserung / Updates","kind":"planned","ticket":"PH-11","purpose":"Künftige Änderungen mit menschlicher Freigabe, Tests und Rücknahme. Keine autonome Selbständerung.","columns":[],"fields":[]},
+  {"id":"signatures","name":"Ed25519-Signaturen","kind":"planned","ticket":"PH-12","purpose":"Künftige Signaturen und externe Vertrauensanker. Aktuell weder Signatur noch externer Wahrheitsnachweis.","columns":[],"fields":[]}
+]
