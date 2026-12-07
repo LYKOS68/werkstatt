@@ -1,9 +1,9 @@
+// LYKOS-OS: one file for start, ports, kernel, store, evaluation and sensor.
+// It grows until a part truly needs its own file. So far only window.go (pure Windows plumbing).
 package main
 
 import (
-	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"embed"
@@ -14,1761 +14,2207 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"math"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/wailsapp/wails/v2"
-	"github.com/wailsapp/wails/v2/pkg/options"
-	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
-	"github.com/wailsapp/wails/v2/pkg/options/windows"
 	_ "modernc.org/sqlite"
 )
 
-// Production chain: Main.go only. Test files are verification, not runtime modules.
+// =============================================================================
+// 1. START AND PORTS
+//
+//	Task:         start
+//	Input:        none; all data lives in data/ next to the exe
+//	State:        creates data/, appends to data/kernel.log
+//	Effect:       local HTTP server, START link, sensor running, window open;
+//	              closing the window ends the program
+//	Dependencies: kernel, store, sensor (this file), window.go, web/ (embedded)
+//	Check:        window shows KETTE OK; the start counter grows by one per start
+// =============================================================================
+
 const (
-	appName             = "LYKOS-OS"
-	appVersion          = "0.1.0"
-	anchorName          = "LYKOS"
-	ownerName           = "Roman"
-	databaseName        = "lykos.sqlite"
-	schemaVersion       = 2
-	maxSignalCharacters = 500
-	maxEventLimit       = 200
-	maxSessionLimit     = 50
-	activityMinutes     = 60
-	randomIDBytes       = 16
-	busyTimeoutMS       = 5000
-	defaultTheme        = "red"
-	defaultStation      = "cockpit"
-	statusOK            = "OK"
-	statusError         = "ERROR"
-	statusCritical      = "CRITICAL"
-	statusUnknown       = "UNKNOWN"
-	sourceCore          = "HAWKING"
-	sourceDesktop       = "desktop"
-	sourceSignal        = "signal-input"
-	windowWidth         = 1360
-	windowHeight        = 900
-	minWindowWidth      = 1040
-	minWindowHeight     = 720
-	contentPolicy       = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'"
+	listenAddress   = "127.0.0.1:47110"
+	cockpitURL      = "http://" + listenAddress + "/"
+	sqliteDriver    = "sqlite"
+	dataDirName     = "data"
+	databaseName    = "lykos.db"
+	logName         = "kernel.log"
+	webDirName      = "web"
+	iconFile        = "web/wolf.ico"
+	maxRequestBytes = 1 << 20
+	headerTimeout   = 5 * time.Second
+	shutdownTimeout = 5 * time.Second
+	sensorInterval  = 5 * time.Minute
+	guardHeader     = "X-Lykos"
+	guardValue      = "1"
+	contentTypeJSON = "application/json"
+	dirPerm         = 0o755
+	filePerm        = 0o644
 )
 
-//go:embed frontend
-var embeddedAssets embed.FS
+//go:embed web
+var webFiles embed.FS
 
-// Event is the sole public event contract. Never add raw signal bodies to audit messages.
-type Event struct {
-	ID            string `json:"id"`
-	Timestamp     string `json:"timestamp"`
-	SessionID     string `json:"session_id"`
-	CorrelationID string `json:"correlation_id"`
-	Source        string `json:"source"`
-	EventType     string `json:"event_type"`
-	Status        string `json:"status"`
-	DurationMS    *int64 `json:"duration_ms,omitempty"`
-	Message       string `json:"message"`
+var errMissingGuard = errors.New("guard header missing")
+
+type goalRequest struct {
+	Sentence string `json:"sentence"`
 }
 
-type SignalInput struct {
-	Text string `json:"text"`
-}
-type SignalResult struct {
-	Normalized     string `json:"normalized"`
-	Classification string `json:"classification"`
-	WordCount      int    `json:"word_count"`
-	CharacterCount int    `json:"character_count"`
-	Digest         string `json:"digest"`
-}
-type SignalReply struct {
-	Signal   SignalResult `json:"signal"`
-	Snapshot Snapshot     `json:"snapshot"`
-}
-type EventQuery struct {
-	Status        string `json:"status"`
-	CorrelationID string `json:"correlation_id"`
-	Limit         int    `json:"limit"`
-}
-type EventPage struct {
-	Events []Event `json:"events"`
-	Total  int64   `json:"total"`
-}
-type Station struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name"`
-	Kind    string   `json:"kind"`
-	Purpose string   `json:"purpose"`
-	Ticket  string   `json:"ticket,omitempty"`
-	Columns []string `json:"columns"`
-	Fields  []string `json:"fields"`
-}
-type Session struct {
-	SessionID string  `json:"session_id"`
-	StartedAt string  `json:"started_at"`
-	EndedAt   *string `json:"ended_at"`
-	Status    string  `json:"status"`
-}
-type Metrics struct {
-	AppStarts    int64 `json:"app_starts"`
-	SignalsOK    int64 `json:"signals_ok"`
-	SignalsError int64 `json:"signals_error"`
-	EventsTotal  int64 `json:"events_total"`
-}
-type Check struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Status  string `json:"status"`
-	Message string `json:"message"`
-}
-type Boundary struct {
-	ID         string `json:"id"`
-	Kind       string `json:"kind"`
-	Name       string `json:"name"`
-	Direction  string `json:"direction"`
-	Status     string `json:"status"`
-	Protection string `json:"protection"`
-	Risk       string `json:"risk"`
-	Ticket     string `json:"ticket,omitempty"`
-}
-type Requirement struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Target string `json:"target"`
-	Actual string `json:"actual"`
-	Status string `json:"status"`
-	Ticket string `json:"ticket,omitempty"`
-}
-type ActivityBucket struct {
-	Timestamp string `json:"timestamp"`
-	Received  int    `json:"received"`
-	Processed int    `json:"processed"`
-	Rejected  int    `json:"rejected"`
-}
-type Snapshot struct {
-	AppName       string           `json:"app_name"`
-	Anchor        string           `json:"anchor"`
-	Owner         string           `json:"owner"`
-	Version       string           `json:"version"`
-	Theme         string           `json:"theme"`
-	ActiveStation string           `json:"active_station"`
-	SessionID     string           `json:"session_id"`
-	CoreStatus    string           `json:"core_status"`
-	StartedAt     string           `json:"started_at"`
-	DataPath      string           `json:"data_path"`
-	UptimeSeconds int64            `json:"uptime_seconds"`
-	Metrics       Metrics          `json:"metrics"`
-	Events        []Event          `json:"events"`
-	Sessions      []Session        `json:"sessions"`
-	Stations      []Station        `json:"stations"`
-	Checks        []Check          `json:"checks"`
-	Boundaries    []Boundary       `json:"boundaries"`
-	Requirements  []Requirement    `json:"requirements"`
-	Activity      []ActivityBucket `json:"activity"`
-	History       []Measurement    `json:"history"`
-	Targets       []Target         `json:"targets"`
-	CodeChanges   []CodeChange     `json:"code_changes"`
-	ChainHead     ChainHead        `json:"chain_head"`
+type measurementRequest struct {
+	Goal  string  `json:"goal"`
+	Value float64 `json:"value"`
 }
 
-type core struct {
-	mu        sync.Mutex
-	db        *sql.DB
-	dataPath  string
-	sessionID string
-	startedAt time.Time
-	clock     func() time.Time
-	id        func() (string, error)
-	stations  []Station
-	closed    bool
+type textRequest struct {
+	Title   string `json:"title"`
+	Content string `json:"content"`
 }
 
-// App exposes bounded cockpit methods; the append-only store stays private.
-type App struct {
-	core *core
-	ctx  context.Context
-	fsMu sync.Mutex
+type errorResponse struct {
+	Error   string   `json:"error"`
+	Reasons []string `json:"reasons,omitempty"`
+	Link    *Link    `json:"link,omitempty"`
 }
-type userError struct{ message string }
 
-// Task: describe; Input: userError; State: none; Effect: return German text; Dependencies: none; Verify: error assertions.
-func (e userError) Error() string { return e.message }
+func main() {
+	baseDir, dataDir, err := prepareDirs()
+	if err != nil {
+		log.Fatal(err)
+	}
+	closeLog := redirectLog(filepath.Join(dataDir, logName))
+	err = run(baseDir, dataDir)
+	if err != nil {
+		log.Printf("stopped: %v", err)
+	}
+	closeLog()
+	if err != nil {
+		os.Exit(1)
+	}
+}
 
-// Task: identify; Input: OS entropy; State: none; Effect: 128-bit ID/error; Dependencies: crypto/rand; Verify: uniqueness test.
-func newID() (string, error) {
-	bytes := make([]byte, randomIDBytes)
-	if _, err := rand.Read(bytes); err != nil {
+func run(baseDir, dataDir string) error {
+	listener, err := net.Listen("tcp", listenAddress)
+	if err != nil {
+		log.Printf("already running, focusing window: %v", err)
+		return focusExistingWindow()
+	}
+	store, err := openStore(sqliteDriver, filepath.Join(dataDir, databaseName))
+	if err != nil {
+		return fmt.Errorf("store: %w", err)
+	}
+	defer store.Close()
+	kernel, err := startKernel(store, time.Now)
+	if err != nil {
+		return fmt.Errorf("kernel: %w", err)
+	}
+	defer kernel.Stop()
+	if _, err := kernel.Send(Signal{Kind: kindStart, Source: sourceKernel}); err != nil {
+		log.Printf("start link: %v", err)
+	}
+	stopSensor := startSensor(kernel, SensorConfig{Root: baseDir, DataDir: dataDir, Interval: sensorInterval, Clock: time.Now})
+	defer stopSensor()
+	server, err := newServer(kernel)
+	if err != nil {
+		return fmt.Errorf("server: %w", err)
+	}
+	go serve(server, listener)
+	defer shutdown(server)
+	icon, err := webFiles.ReadFile(iconFile)
+	if err != nil {
+		log.Printf("icon: %v", err)
+	}
+	return showWindow(cockpitURL, dataDir, icon)
+}
+
+func prepareDirs() (baseDir, dataDir string, err error) {
+	baseDir, err = programDir()
+	if err != nil {
+		return "", "", fmt.Errorf("program dir: %w", err)
+	}
+	dataDir = filepath.Join(baseDir, dataDirName)
+	if err := os.MkdirAll(dataDir, dirPerm); err != nil {
+		return "", "", fmt.Errorf("data dir: %w", err)
+	}
+	return baseDir, dataDir, nil
+}
+
+// go run builds into the temp dir; then the working directory is the program dir.
+func programDir() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
 		return "", err
 	}
-	return hex.EncodeToString(bytes), nil
+	dir := filepath.Dir(exe)
+	if strings.HasPrefix(dir, os.TempDir()) {
+		return os.Getwd()
+	}
+	return dir, nil
 }
 
-// Task: timestamp; Input: time.Time; State: none; Effect: UTC RFC3339Nano; Dependencies: time; Verify: round-trip test.
-func timestamp(at time.Time) string { return at.UTC().Format(time.RFC3339Nano) }
-
-// Task: validate; Input: untrusted Unicode text; State: none; Effect: deterministic result/error; Dependencies: UTF-8/SHA256; Verify: table/property tests.
-func evaluateSignal(text string) (SignalResult, error) {
-	if !utf8.ValidString(text) {
-		return SignalResult{}, userError{"Signal enthält ungültiges UTF-8."}
+func redirectLog(path string) func() {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, filePerm)
+	if err != nil {
+		log.Printf("log stays on stderr: %v", err)
+		return func() {}
 	}
-	if utf8.RuneCountInString(text) > maxSignalCharacters {
-		return SignalResult{}, userError{"Signal darf höchstens 500 Unicode-Zeichen enthalten."}
+	log.SetOutput(file)
+	return func() {
+		log.SetOutput(os.Stderr)
+		file.Close()
 	}
-	for _, character := range text {
-		if unicode.IsControl(character) && character != '\n' && character != '\r' && character != '\t' {
-			return SignalResult{}, userError{"Signal enthält unzulässige Steuerzeichen."}
-		}
-	}
-	words := strings.Fields(text)
-	if len(words) == 0 {
-		return SignalResult{}, userError{"Signal darf nicht leer sein."}
-	}
-	normalized := strings.Join(words, " ")
-	classification := "text"
-	if strings.HasPrefix(normalized, "/") {
-		classification = "command-text"
-	}
-	digest := sha256.Sum256([]byte(normalized))
-	return SignalResult{normalized, classification, len(words), utf8.RuneCountInString(normalized), hex.EncodeToString(digest[:])}, nil
 }
 
-// Task: load; Input: embedded station JSON; State: none; Effect: validated manifest/error; Dependencies: embed/json; Verify: PH parity test.
-func loadStations() ([]Station, error) {
-	data, err := embeddedAssets.ReadFile("frontend/stations.json")
+func newServer(kernel *Kernel) (*http.Server, error) {
+	web, err := fs.Sub(webFiles, webDirName)
 	if err != nil {
 		return nil, err
 	}
-	var stations []Station
-	if err := json.Unmarshal(data, &stations); err != nil {
-		return nil, err
-	}
-	seen := make(map[string]bool)
-	for _, station := range stations {
-		if station.ID == "" || station.Name == "" || station.Purpose == "" || seen[station.ID] {
-			return nil, errors.New("invalid station contract")
-		}
-		if station.Kind != "live" && station.Kind != "planned" {
-			return nil, errors.New("invalid station kind")
-		}
-		if station.Kind == "planned" && station.Ticket == "" {
-			return nil, errors.New("missing placeholder ticket")
-		}
-		seen[station.ID] = true
-	}
-	if !seen[defaultStation] {
-		return nil, errors.New("missing default station")
-	}
-	return stations, nil
+	mux := http.NewServeMux()
+	mux.Handle("GET /", http.FileServerFS(web))
+	mux.HandleFunc("GET /api/cockpit", handleCockpit(kernel))
+	mux.HandleFunc("POST /api/goal", handleGoal(kernel))
+	mux.HandleFunc("POST /api/goal/preview", handleGoalPreview)
+	mux.HandleFunc("POST /api/measurement", handleSignal(kernel, measurementSignal))
+	mux.HandleFunc("POST /api/text", handleSignal(kernel, textSignal))
+	return &http.Server{Handler: mux, ReadHeaderTimeout: headerTimeout}, nil
 }
 
-// Task: open; Input: dedicated absolute data directory, clock, ID source; State: SQLite; Effect: migrate additively/start session; Dependencies: filesystem/SQLite; Verify: reopen/Unicode-path tests.
-func openCore(directory string, clock func() time.Time, id func() (string, error)) (*core, error) {
-	if !filepath.IsAbs(directory) {
-		return nil, errors.New("data directory must be absolute")
+func serve(server *http.Server, listener net.Listener) {
+	err := server.Serve(listener)
+	if errors.Is(err, http.ErrServerClosed) {
+		return
 	}
-	if clock == nil || id == nil {
-		return nil, errors.New("clock and ID source required")
+	log.Printf("server: %v", err)
+}
+
+func shutdown(server *http.Server) {
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	if err := server.Shutdown(ctx); err != nil {
+		log.Printf("shutdown: %v", err)
 	}
-	if err := os.MkdirAll(directory, 0700); err != nil {
-		return nil, err
+}
+
+func handleCockpit(kernel *Kernel) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		chain, texts := kernel.State()
+		writeJSON(w, http.StatusOK, evaluate(chain, texts, time.Now()))
 	}
-	if err := rejectSymlink(directory); err != nil {
-		return nil, err
+}
+
+func handleSignal[T any](kernel *Kernel, toSignal func(T) Signal) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var request T
+		if err := readJSON(w, r, &request); err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
+			return
+		}
+		link, err := kernel.Send(toSignal(request))
+		respondWithLink(w, link, err)
 	}
-	path := filepath.Join(directory, databaseName)
-	if err := rejectSymlink(path); err != nil {
-		return nil, err
+}
+
+func handleGoal(kernel *Kernel) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		draft, ok := readGoalDraft(w, r)
+		if !ok {
+			return
+		}
+		link, err := kernel.Send(goalSignal(draft))
+		respondWithLink(w, link, err)
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+}
+
+func handleGoalPreview(w http.ResponseWriter, r *http.Request) {
+	draft, ok := readGoalDraft(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, draft)
+}
+
+func readGoalDraft(w http.ResponseWriter, r *http.Request) (GoalDraft, bool) {
+	var request goalRequest
+	if err := readJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
+		return GoalDraft{}, false
+	}
+	draft, err := parseGoalSentence(request.Sentence)
 	if err != nil {
-		return nil, err
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
+		return GoalDraft{}, false
 	}
-	if err := file.Close(); err != nil {
-		return nil, err
+	return draft, true
+}
+
+func goalSignal(draft GoalDraft) Signal {
+	return Signal{Kind: kindGoal, Source: sourceOwner, Target: draft.Name, Value: draft.Target, Unit: draft.Unit, Direction: draft.Direction, Period: draft.Period}
+}
+
+func measurementSignal(request measurementRequest) Signal {
+	return Signal{Kind: kindMeasurement, Source: sourceOwner, Target: request.Goal, Value: request.Value}
+}
+
+func textSignal(request textRequest) Signal {
+	return Signal{Kind: kindText, Source: sourceOwner, Text: &TextBody{Title: request.Title, Content: request.Content}}
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, target any) error {
+	if r.Header.Get(guardHeader) != guardValue {
+		return errMissingGuard
 	}
-	db, err := sql.Open("sqlite", path)
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBytes))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(target)
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", contentTypeJSON)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(value); err != nil {
+		log.Printf("response: %v", err)
+	}
+}
+
+func respondWithLink(w http.ResponseWriter, link Link, err error) {
+	if err == nil {
+		writeJSON(w, http.StatusOK, link)
+		return
+	}
+	if errors.Is(err, errRejected) {
+		writeJSON(w, http.StatusUnprocessableEntity, errorResponse{Error: errRejected.Error(), Reasons: link.Reason.Names(), Link: &link})
+		return
+	}
+	if errors.Is(err, errUnchanged) {
+		writeJSON(w, http.StatusConflict, errorResponse{Error: errUnchanged.Error()})
+		return
+	}
+	log.Printf("kernel: %v", err)
+	writeJSON(w, http.StatusInternalServerError, errorResponse{Error: err.Error()})
+}
+
+// =============================================================================
+// 2. KERNEL
+//
+//	Task:         own the chain
+//	Input:        signals via Send, read requests via State
+//	State:        only the kernel goroutine reads and writes chain and text versions
+//	Effect:       every signal becomes exactly one link; none if the store fails
+//	              or a text is unchanged
+//	Dependencies: Store (section 3), clock
+//	Check:        verifyChain returns 0; seq grows without gaps; rejected signals are links too
+//
+// Every signal runs the same cycle: read state, check signal, build link, append.
+// Gate rules:
+//
+//	ZIEL, MESSUNG        from LYKOS (name without "SYS·") or KERNEL (name with "SYS·")
+//	ZIEL period           "" (total), TAG or WOCHE; every other kind has no period
+//	MESSUNG               from LYKOS counts up within the period, from KERNEL is a state
+//	START, SCAN, REAKTION only from KERNEL
+//	SCAN                  target is the snapshot SHA-256, unit carries the hotspot folder
+//	REAKTION              only on a known SYS· goal
+//	TEXT                  only from LYKOS; target is the SHA-256 of title and content
+// =============================================================================
+
+// Stored values are part of the hashed chain and must never change.
+const (
+	owner        = "LYKOS"
+	architect    = "CLAUDE"
+	sourceOwner  = owner
+	sourceKernel = "KERNEL"
+
+	kindGenesis     = "GENESIS"
+	kindStart       = "START"
+	kindGoal        = "ZIEL"
+	kindMeasurement = "MESSUNG"
+	kindRejected    = "ABGELEHNT"
+	kindScan        = "SCAN"
+	kindReaction    = "REAKTION"
+	kindText        = "TEXT"
+
+	directionMin  = "MIN"
+	directionMax  = "MAX"
+	periodTotal   = ""
+	periodDay     = "TAG"
+	periodWeek    = "WOCHE"
+	systemPrefix  = "SYS·"
+	genesisPrev   = "0"
+	genesisTarget = owner + "+" + architect
+)
+
+const (
+	fieldSeparator = "\x1f"
+	timeLayout     = time.RFC3339Nano
+	dayLayout      = "2006-01-02"
+	hashLength     = 64
+	maxNameRunes   = 60
+	maxUnitRunes   = 20
+	maxTextRunes   = 200_000
+	maxAbsValue    = 1e12
+)
+
+var (
+	errRejected  = errors.New("signal rejected")
+	errUnchanged = errors.New("text unchanged")
+	errStore     = errors.New("store failed")
+)
+
+// Reason is a bit mask: every set bit is a broken rule, 0 means valid.
+// The bit order is stored in the chain and must never change.
+type Reason uint16
+
+const (
+	reasonKind Reason = 1 << iota
+	reasonSource
+	reasonTarget
+	reasonValue
+	reasonDirection
+	reasonUnit
+	reasonUnknownGoal
+	reasonSystemPrefix
+	reasonText
+	reasonPeriod
+)
+
+var reasonNames = []string{"kind", "source", "target", "value", "direction", "unit", "unknown_goal", "system_prefix", "text", "period"}
+
+func (r Reason) Names() []string {
+	names := []string{}
+	for bit, name := range reasonNames {
+		if r&(1<<bit) != 0 {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+type TextBody struct {
+	Title   string
+	Content string
+}
+
+type Signal struct {
+	Kind      string
+	Source    string
+	Target    string
+	Value     float64
+	Unit      string
+	Direction string
+	Period    string
+	Text      *TextBody
+}
+
+type Link struct {
+	Seq       int64   `json:"seq"`
+	Time      string  `json:"time"`
+	Kind      string  `json:"kind"`
+	Source    string  `json:"source"`
+	Target    string  `json:"target"`
+	Value     float64 `json:"value"`
+	Unit      string  `json:"unit"`
+	Direction string  `json:"direction"`
+	Period    string  `json:"period"`
+	Attempt   string  `json:"attempt"`
+	Reason    Reason  `json:"reason"`
+	Prev      string  `json:"prev"`
+	Hash      string  `json:"hash"`
+}
+
+type TextVersion struct {
+	Seq     int64
+	Title   string
+	Content string
+}
+
+type Store interface {
+	Load() ([]Link, []TextVersion, error)
+	Append(link Link, text *TextVersion) error
+	Close() error
+}
+
+func normalize(s Signal) Signal {
+	s.Kind = strings.ToUpper(strings.TrimSpace(s.Kind))
+	s.Target = strings.TrimSpace(s.Target)
+	s.Unit = strings.TrimSpace(s.Unit)
+	s.Direction = strings.ToUpper(strings.TrimSpace(s.Direction))
+	s.Period = strings.ToUpper(strings.TrimSpace(s.Period))
+	if s.Text == nil {
+		return s
+	}
+	text := TextBody{Title: strings.TrimSpace(s.Text.Title), Content: s.Text.Content}
+	s.Text = &text
+	s.Target = textFingerprint(text)
+	s.Value = float64(countLines(text.Content))
+	return s
+}
+
+func textFingerprint(text TextBody) string {
+	sum := sha256.Sum256([]byte(text.Title + fieldSeparator + text.Content))
+	return hex.EncodeToString(sum[:])
+}
+
+func countLines(content string) int {
+	lines := 0
+	for line := range strings.Lines(content) {
+		if strings.TrimSpace(line) != "" {
+			lines++
+		}
+	}
+	return lines
+}
+
+func checkSignal(s Signal, knownGoals map[string]bool) Reason {
+	reason := checkKindAndSource(s) | checkTarget(s) | checkValue(s.Value) | checkSystemPrefix(s) | checkUnit(s.Unit) | checkPeriod(s)
+	if s.Kind == kindGoal {
+		reason |= checkDirection(s.Direction)
+	}
+	if s.Kind == kindText {
+		reason |= checkText(s.Text)
+	}
+	if needsKnownGoal(s.Kind) && !knownGoals[s.Target] {
+		reason |= reasonUnknownGoal
+	}
+	return reason
+}
+
+func checkKindAndSource(s Signal) Reason {
+	switch s.Kind {
+	case kindGoal, kindMeasurement:
+		return reasonIf(s.Source != sourceOwner && s.Source != sourceKernel, reasonSource)
+	case kindStart, kindScan, kindReaction:
+		return reasonIf(s.Source != sourceKernel, reasonSource)
+	case kindText:
+		return reasonIf(s.Source != sourceOwner, reasonSource)
+	}
+	return reasonKind
+}
+
+func checkTarget(s Signal) Reason {
+	switch s.Kind {
+	case kindStart:
+		return reasonIf(s.Target != "", reasonTarget)
+	case kindScan, kindText:
+		return reasonIf(!isHash(s.Target), reasonTarget)
+	}
+	length := utf8.RuneCountInString(s.Target)
+	return reasonIf(length == 0 || length > maxNameRunes, reasonTarget)
+}
+
+func checkValue(value float64) Reason {
+	isFinite := !math.IsNaN(value) && !math.IsInf(value, 0)
+	return reasonIf(!isFinite || math.Abs(value) > maxAbsValue, reasonValue)
+}
+
+func checkSystemPrefix(s Signal) Reason {
+	if !isGoalRelated(s.Kind) {
+		return 0
+	}
+	isSystemGoal := strings.HasPrefix(s.Target, systemPrefix)
+	fromKernel := s.Source == sourceKernel
+	return reasonIf(isSystemGoal != fromKernel, reasonSystemPrefix)
+}
+
+func checkUnit(unit string) Reason {
+	return reasonIf(utf8.RuneCountInString(unit) > maxUnitRunes, reasonUnit)
+}
+
+func checkPeriod(s Signal) Reason {
+	if s.Kind != kindGoal {
+		return reasonIf(s.Period != periodTotal, reasonPeriod)
+	}
+	isValid := s.Period == periodTotal || s.Period == periodDay || s.Period == periodWeek
+	return reasonIf(!isValid, reasonPeriod)
+}
+
+func checkDirection(direction string) Reason {
+	isValid := direction == directionMin || direction == directionMax
+	return reasonIf(!isValid, reasonDirection)
+}
+
+func checkText(text *TextBody) Reason {
+	if text == nil {
+		return reasonText
+	}
+	titleLength := utf8.RuneCountInString(text.Title)
+	titleValid := titleLength > 0 && titleLength <= maxNameRunes
+	contentValid := strings.TrimSpace(text.Content) != "" && utf8.RuneCountInString(text.Content) <= maxTextRunes
+	return reasonIf(!titleValid || !contentValid, reasonText)
+}
+
+func isGoalRelated(kind string) bool {
+	return kind == kindGoal || kind == kindMeasurement || kind == kindReaction
+}
+
+func needsKnownGoal(kind string) bool {
+	return kind == kindMeasurement || kind == kindReaction
+}
+
+func reasonIf(broken bool, reason Reason) Reason {
+	if !broken {
+		return 0
+	}
+	return reason
+}
+
+func isHash(text string) bool {
+	if len(text) != hashLength {
+		return false
+	}
+	_, err := hex.DecodeString(text)
+	return err == nil && strings.ToLower(text) == text
+}
+
+// hashOf must keep its field order forever, otherwise every stored link breaks.
+// Period came later: it is only hashed when set, so older links keep their hash.
+func hashOf(link Link) string {
+	fields := []string{
+		strconv.FormatInt(link.Seq, 10), link.Time, link.Kind, link.Source, link.Target,
+		strconv.FormatFloat(link.Value, 'g', -1, 64), link.Unit, link.Direction, link.Attempt,
+		strconv.Itoa(int(link.Reason)), link.Prev,
+	}
+	if link.Period != periodTotal {
+		fields = append(fields, link.Period)
+	}
+	sum := sha256.Sum256([]byte(strings.Join(fields, fieldSeparator)))
+	return hex.EncodeToString(sum[:])
+}
+
+func buildLink(prev Link, s Signal, reason Reason, now time.Time) Link {
+	link := Link{
+		Seq: prev.Seq + 1, Time: now.UTC().Format(timeLayout), Kind: s.Kind, Source: s.Source,
+		Target: s.Target, Value: s.Value, Unit: s.Unit, Direction: s.Direction, Period: s.Period, Prev: prev.Hash,
+	}
+	if reason != 0 {
+		link = asRejected(link, reason)
+	}
+	link.Hash = hashOf(link)
+	return link
+}
+
+func asRejected(link Link, reason Reason) Link {
+	link.Attempt = truncate(link.Kind, maxNameRunes)
+	link.Kind = kindRejected
+	link.Reason = reason
+	link.Source = truncate(link.Source, maxNameRunes)
+	link.Target = truncate(link.Target, maxNameRunes)
+	link.Unit = truncate(link.Unit, maxUnitRunes)
+	link.Direction = truncate(link.Direction, maxUnitRunes)
+	link.Period = truncate(link.Period, maxUnitRunes)
+	if checkValue(link.Value) != 0 {
+		link.Value = 0
+	}
+	return link
+}
+
+func truncate(text string, maxRunes int) string {
+	runes := []rune(text)
+	if len(runes) <= maxRunes {
+		return text
+	}
+	return string(runes[:maxRunes])
+}
+
+func genesis(now time.Time) Link {
+	start := Link{Hash: genesisPrev}
+	return buildLink(start, Signal{Kind: kindGenesis, Source: sourceKernel, Target: genesisTarget}, 0, now)
+}
+
+// verifyChain returns 0 if every link carries the hash of its predecessor and its own
+// hash is correct, otherwise the seq of the first broken link.
+func verifyChain(chain []Link) int64 {
+	prev := Link{Hash: genesisPrev}
+	for _, link := range chain {
+		fits := link.Seq == prev.Seq+1 && link.Prev == prev.Hash && hashOf(link) == link.Hash
+		if !fits {
+			return prev.Seq + 1
+		}
+		prev = link
+	}
+	return 0
+}
+
+// verifyTexts returns 0 if every stored text matches the fingerprint in its TEXT link,
+// otherwise the seq of the first text that does not.
+func verifyTexts(chain []Link, texts []TextVersion) int64 {
+	links := map[int64]Link{}
+	for _, link := range chain {
+		links[link.Seq] = link
+	}
+	for _, text := range texts {
+		link, found := links[text.Seq]
+		fits := found && link.Kind == kindText && link.Target == textFingerprint(TextBody{Title: text.Title, Content: text.Content})
+		if !fits {
+			return text.Seq
+		}
+	}
+	return 0
+}
+
+func knownGoals(chain []Link) map[string]bool {
+	known := map[string]bool{}
+	for _, link := range chain {
+		if link.Kind == kindGoal {
+			known[link.Target] = true
+		}
+	}
+	return known
+}
+
+func latestText(texts []TextVersion, title string) (TextVersion, bool) {
+	for _, text := range slices.Backward(texts) {
+		if text.Title == title {
+			return text, true
+		}
+	}
+	return TextVersion{}, false
+}
+
+func isUnchangedText(s Signal, texts []TextVersion) bool {
+	if s.Kind != kindText || s.Text == nil {
+		return false
+	}
+	latest, found := latestText(texts, s.Text.Title)
+	return found && latest.Content == s.Text.Content
+}
+
+func textVersionFor(link Link, s Signal) *TextVersion {
+	if link.Kind != kindText || s.Text == nil {
+		return nil
+	}
+	return &TextVersion{Seq: link.Seq, Title: s.Text.Title, Content: s.Text.Content}
+}
+
+type kernelState struct {
+	chain []Link
+	texts []TextVersion
+}
+
+type kernelRequest struct {
+	signal Signal
+	read   bool
+	reply  chan kernelReply
+}
+
+type kernelReply struct {
+	link  Link
+	state kernelState
+	err   error
+}
+
+type Kernel struct {
+	requests chan kernelRequest
+	done     chan struct{}
+}
+
+func startKernel(store Store, clock func() time.Time) (*Kernel, error) {
+	chain, texts, err := store.Load()
+	if err != nil {
+		return nil, fmt.Errorf("%w: load: %w", errStore, err)
+	}
+	if len(chain) == 0 {
+		first := genesis(clock())
+		if err := store.Append(first, nil); err != nil {
+			return nil, fmt.Errorf("%w: genesis: %w", errStore, err)
+		}
+		chain = []Link{first}
+	}
+	kernel := &Kernel{requests: make(chan kernelRequest), done: make(chan struct{})}
+	go kernel.own(store, clock, kernelState{chain: chain, texts: texts})
+	return kernel, nil
+}
+
+func (k *Kernel) own(store Store, clock func() time.Time, state kernelState) {
+	defer close(k.done)
+	for request := range k.requests {
+		var reply kernelReply
+		state, reply = handleRequest(store, clock(), state, request)
+		request.reply <- reply
+	}
+}
+
+func handleRequest(store Store, now time.Time, state kernelState, request kernelRequest) (kernelState, kernelReply) {
+	if request.read {
+		return state, kernelReply{state: kernelState{chain: slices.Clone(state.chain), texts: slices.Clone(state.texts)}}
+	}
+	return appendSignal(store, now, state, normalize(request.signal))
+}
+
+func appendSignal(store Store, now time.Time, state kernelState, signal Signal) (kernelState, kernelReply) {
+	if isUnchangedText(signal, state.texts) {
+		return state, kernelReply{err: errUnchanged}
+	}
+	reason := checkSignal(signal, knownGoals(state.chain))
+	link := buildLink(state.chain[len(state.chain)-1], signal, reason, now)
+	text := textVersionFor(link, signal)
+	if err := store.Append(link, text); err != nil {
+		return state, kernelReply{err: fmt.Errorf("%w: %w", errStore, err)}
+	}
+	state.chain = append(state.chain, link)
+	if text != nil {
+		state.texts = append(state.texts, *text)
+	}
+	if reason != 0 {
+		return state, kernelReply{link: link, err: fmt.Errorf("%w: %s", errRejected, strings.Join(reason.Names(), ","))}
+	}
+	return state, kernelReply{link: link}
+}
+
+func (k *Kernel) Send(s Signal) (Link, error) {
+	request := kernelRequest{signal: s, reply: make(chan kernelReply, 1)}
+	k.requests <- request
+	reply := <-request.reply
+	return reply.link, reply.err
+}
+
+func (k *Kernel) State() ([]Link, []TextVersion) {
+	request := kernelRequest{read: true, reply: make(chan kernelReply, 1)}
+	k.requests <- request
+	reply := <-request.reply
+	return reply.state.chain, reply.state.texts
+}
+
+func (k *Kernel) Chain() []Link {
+	chain, _ := k.State()
+	return chain
+}
+
+func (k *Kernel) Stop() {
+	close(k.requests)
+	<-k.done
+}
+
+// =============================================================================
+// 3. STORE
+//
+//	Task:         persist
+//	Input:        links and text versions from the kernel
+//	State:        SQLite file data/lykos.db; tables chain and texts, append-only by trigger
+//	Effect:       Load returns everything in seq order; Append writes a link and its
+//	              optional text in one transaction
+//	Dependencies: SQLite driver (modernc, pure Go)
+//	Check:        UPDATE or DELETE aborts; a failed Append leaves nothing half-written
+// =============================================================================
+
+const storePragmas = `PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL;`
+
+const storeSchema = `
+CREATE TABLE IF NOT EXISTS chain (
+	seq INTEGER PRIMARY KEY, time TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL,
+	target TEXT NOT NULL, value REAL NOT NULL, unit TEXT NOT NULL, direction TEXT NOT NULL,
+	attempt TEXT NOT NULL, reason INTEGER NOT NULL, prev TEXT NOT NULL, hash TEXT NOT NULL UNIQUE,
+	period TEXT NOT NULL DEFAULT '');
+CREATE TRIGGER IF NOT EXISTS chain_no_update BEFORE UPDATE ON chain
+	BEGIN SELECT RAISE(ABORT, 'chain is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS chain_no_delete BEFORE DELETE ON chain
+	BEGIN SELECT RAISE(ABORT, 'chain is append-only'); END;
+CREATE TABLE IF NOT EXISTS texts (
+	seq INTEGER PRIMARY KEY REFERENCES chain(seq), title TEXT NOT NULL, content TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS texts_no_update BEFORE UPDATE ON texts
+	BEGIN SELECT RAISE(ABORT, 'texts are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS texts_no_delete BEFORE DELETE ON texts
+	BEGIN SELECT RAISE(ABORT, 'texts are append-only'); END;`
+
+const (
+	sqlLoadChain   = `SELECT seq, time, kind, source, target, value, unit, direction, period, attempt, reason, prev, hash FROM chain ORDER BY seq`
+	sqlLoadTexts   = `SELECT seq, title, content FROM texts ORDER BY seq`
+	sqlAppendLink  = `INSERT INTO chain (seq, time, kind, source, target, value, unit, direction, period, attempt, reason, prev, hash) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`
+	sqlAppendText  = `INSERT INTO texts (seq, title, content) VALUES (?,?,?)`
+	sqlTableExists = `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`
+)
+
+// The first version stored the chain in the German table "kette". It is copied once
+// into "chain" (values unchanged, so every hash stays valid) after a full backup.
+const (
+	legacyChainTable  = "kette"
+	legacyBackupName  = "lykos-backup-%s.db"
+	legacyBackupStamp = "20060102-150405"
+	sqlBackup         = `VACUUM INTO ?`
+	sqlCopyLegacy     = `INSERT INTO chain (seq, time, kind, source, target, value, unit, direction, attempt, reason, prev, hash)
+		SELECT seq, zeit, art, quelle, ziel, wert, einheit, richtung, versuch, grund, prev, hash FROM kette`
+	sqlDropLegacy = `DROP TABLE kette`
+)
+
+type SQLiteStore struct {
+	db *sql.DB
+}
+
+func openStore(driver, path string) (*SQLiteStore, error) {
+	db, err := sql.Open(driver, path)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-	ready := false
-	defer func() {
-		if !ready {
-			_ = db.Close()
-		}
-	}()
-	for _, pragma := range []string{fmt.Sprintf("PRAGMA busy_timeout=%d", busyTimeoutMS), "PRAGMA journal_mode=WAL", "PRAGMA foreign_keys=ON"} {
-		if _, err := db.Exec(pragma); err != nil {
-			return nil, err
-		}
-	}
-	stations, err := loadStations()
-	if err != nil {
+	if err := prepareStore(db, filepath.Dir(path)); err != nil {
+		db.Close()
 		return nil, err
 	}
-	sessionID, err := id()
-	if err != nil {
-		return nil, err
-	}
-	c := &core{db: db, dataPath: path, sessionID: sessionID, startedAt: clock().UTC(), clock: clock, id: id, stations: stations}
-	if err := c.initialize(); err != nil {
-		return nil, err
-	}
-	ready = true
-	return c, nil
+	return &SQLiteStore{db: db}, nil
 }
 
-// Task: reject; Input: leaf path; State: reads filesystem; Effect: reject symlinks/nonexistent permitted; Dependencies: os; Verify: symlink test; ancestor ACL/TOCTOU remain OS boundaries.
-func rejectSymlink(path string) error {
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
+func prepareStore(db *sql.DB, dir string) error {
+	if _, err := db.Exec(storePragmas + storeSchema); err != nil {
+		return fmt.Errorf("schema: %w", err)
+	}
+	return migrateLegacyChain(db, dir)
+}
+
+func migrateLegacyChain(db *sql.DB, dir string) error {
+	var count int
+	if err := db.QueryRow(sqlTableExists, legacyChainTable).Scan(&count); err != nil {
+		return fmt.Errorf("legacy check: %w", err)
+	}
+	if count == 0 {
 		return nil
 	}
+	backup := filepath.Join(dir, fmt.Sprintf(legacyBackupName, time.Now().Format(legacyBackupStamp)))
+	if _, err := db.Exec(sqlBackup, backup); err != nil {
+		return fmt.Errorf("legacy backup: %w", err)
+	}
+	return inTransaction(db, func(tx *sql.Tx) error {
+		if _, err := tx.Exec(sqlCopyLegacy); err != nil {
+			return fmt.Errorf("legacy copy: %w", err)
+		}
+		_, err := tx.Exec(sqlDropLegacy)
+		return err
+	})
+}
+
+func inTransaction(db *sql.DB, work func(*sql.Tx) error) error {
+	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return errors.New("symlink data path refused")
+	if err := work(tx); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *SQLiteStore) Load() ([]Link, []TextVersion, error) {
+	chain, err := s.loadChain()
+	if err != nil {
+		return nil, nil, err
+	}
+	texts, err := s.loadTexts()
+	if err != nil {
+		return nil, nil, err
+	}
+	return chain, texts, nil
+}
+
+func (s *SQLiteStore) loadChain() ([]Link, error) {
+	rows, err := s.db.Query(sqlLoadChain)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	chain := []Link{}
+	for rows.Next() {
+		var l Link
+		if err := rows.Scan(&l.Seq, &l.Time, &l.Kind, &l.Source, &l.Target, &l.Value, &l.Unit, &l.Direction, &l.Period, &l.Attempt, &l.Reason, &l.Prev, &l.Hash); err != nil {
+			return nil, err
+		}
+		chain = append(chain, l)
+	}
+	return chain, rows.Err()
+}
+
+func (s *SQLiteStore) loadTexts() ([]TextVersion, error) {
+	rows, err := s.db.Query(sqlLoadTexts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	texts := []TextVersion{}
+	for rows.Next() {
+		var t TextVersion
+		if err := rows.Scan(&t.Seq, &t.Title, &t.Content); err != nil {
+			return nil, err
+		}
+		texts = append(texts, t)
+	}
+	return texts, rows.Err()
+}
+
+func (s *SQLiteStore) Append(l Link, text *TextVersion) error {
+	return inTransaction(s.db, func(tx *sql.Tx) error {
+		if _, err := tx.Exec(sqlAppendLink, l.Seq, l.Time, l.Kind, l.Source, l.Target, l.Value, l.Unit, l.Direction, l.Period, l.Attempt, l.Reason, l.Prev, l.Hash); err != nil {
+			return err
+		}
+		if text == nil {
+			return nil
+		}
+		_, err := tx.Exec(sqlAppendText, text.Seq, text.Title, text.Content)
+		return err
+	})
+}
+
+func (s *SQLiteStore) Close() error { return s.db.Close() }
+
+// =============================================================================
+// 4. EVALUATION
+//
+//	Task:         evaluate
+//	Input:        chain, text versions, current time
+//	State:        none (pure functions: same input, same cockpit)
+//	Effect:       Cockpit: alerts first, then goals as cards, events as a story,
+//	              technical details last
+//	Dependencies: kernel types (section 2)
+//	Check:        tests in Main_test.go feed fixed chains and compare the result
+// =============================================================================
+
+const (
+	fullFulfilment  = 100.0
+	activityDays    = 14
+	reactionCount   = 5
+	eventCount      = 12
+	recentDays      = 7
+	recentWeeks     = 6
+	maxStreakDays   = 366
+	riskHour        = 18
+	weekRiskMargin  = 0.25
+	daysPerWeek     = 7
+	isoWeekLayout   = "%d-W%02d"
+	totalPeriodKey  = "all"
+	stateDone       = "done"
+	stateOpen       = "open"
+	stateRisk       = "risk"
+	stateOver       = "over"
+	stateMissed     = "missed"
+	alertChain      = "chain"
+	alertSystem     = "system"
+	alertRisk       = "risk"
+	alertOver       = "over"
+	eventGoal       = "goal"
+	eventProgress   = "progress"
+	eventReached    = "reached"
+	eventText       = "text"
+	eventRejected   = "rejected"
+	noTarget        = 0.0
+	startOfDayHour  = 0
+	daysBackToToday = 0
+)
+
+type GoalStatus struct {
+	Name         string    `json:"name"`
+	Unit         string    `json:"unit"`
+	Direction    string    `json:"direction"`
+	Period       string    `json:"period"`
+	Target       float64   `json:"target"`
+	Actual       float64   `json:"actual"`
+	HasActual    bool      `json:"hasActual"`
+	Fulfilment   float64   `json:"fulfilment"`
+	State        string    `json:"state"`
+	Streak       int       `json:"streak"`
+	Recent       []float64 `json:"recent"`
+	Measurements int       `json:"measurements"`
+}
+
+type Alert struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+	Seq  int64  `json:"seq"`
+}
+
+type Event struct {
+	Time   string  `json:"time"`
+	Kind   string  `json:"kind"`
+	Name   string  `json:"name"`
+	Value  float64 `json:"value"`
+	Total  float64 `json:"total"`
+	Target float64 `json:"target"`
+	Unit   string  `json:"unit"`
+	Period string  `json:"period"`
+}
+
+type Counters struct {
+	Links        int `json:"links"`
+	Starts       int `json:"starts"`
+	Goals        int `json:"goals"`
+	Measurements int `json:"measurements"`
+	Rejected     int `json:"rejected"`
+	Scans        int `json:"scans"`
+	Reactions    int `json:"reactions"`
+	Texts        int `json:"texts"`
+	Versions     int `json:"versions"`
+}
+
+type DayCount struct {
+	Day   string `json:"day"`
+	Count int    `json:"count"`
+}
+
+type TextSummary struct {
+	Title    string `json:"title"`
+	Content  string `json:"content"`
+	Lines    int    `json:"lines"`
+	Versions int    `json:"versions"`
+	Time     string `json:"time"`
+}
+
+type SystemStatus struct {
+	Owner     string       `json:"owner"`
+	Architect string       `json:"architect"`
+	Healthy   bool         `json:"healthy"`
+	Goals     []GoalStatus `json:"goals"`
+	LastScan  *Link        `json:"lastScan"`
+	Reactions []Link       `json:"reactions"`
+	Counters  Counters     `json:"counters"`
+	Activity  []DayCount   `json:"activity"`
+}
+
+type Cockpit struct {
+	ChainOK bool          `json:"chainOK"`
+	BreakAt int64         `json:"breakAt"`
+	Alerts  []Alert       `json:"alerts"`
+	Goals   []GoalStatus  `json:"goals"`
+	Events  []Event       `json:"events"`
+	Texts   []TextSummary `json:"texts"`
+	System  SystemStatus  `json:"system"`
+}
+
+func evaluate(chain []Link, texts []TextVersion, now time.Time) Cockpit {
+	breakAt := firstBreak(chain, texts)
+	goals, systemGoals := splitGoals(goalStatuses(chain, now))
+	return Cockpit{
+		ChainOK: breakAt == 0, BreakAt: breakAt,
+		Alerts: alerts(breakAt, goals, systemGoals),
+		Goals:  goals, Events: events(chain, texts, now), Texts: textSummaries(chain, texts),
+		System: SystemStatus{
+			Owner: owner, Architect: architect, Healthy: breakAt == 0 && allDone(systemGoals),
+			Goals: systemGoals, LastScan: lastOfKind(chain, kindScan),
+			Reactions: latestOfKind(chain, kindReaction, reactionCount),
+			Counters:  countLinks(chain, texts), Activity: activity(chain, now),
+		},
+	}
+}
+
+func firstBreak(chain []Link, texts []TextVersion) int64 {
+	if breakAt := verifyChain(chain); breakAt != 0 {
+		return breakAt
+	}
+	return verifyTexts(chain, texts)
+}
+
+func isSystemGoal(name string) bool {
+	return strings.HasPrefix(name, systemPrefix)
+}
+
+func isOwnerMeasurement(link Link) bool {
+	return link.Kind == kindMeasurement && !isSystemGoal(link.Target)
+}
+
+func allDone(goals []GoalStatus) bool {
+	for _, goal := range goals {
+		if goal.State != stateDone {
+			return false
+		}
+	}
+	return true
+}
+
+func alerts(breakAt int64, goals, systemGoals []GoalStatus) []Alert {
+	found := []Alert{}
+	if breakAt != 0 {
+		found = append(found, Alert{Kind: alertChain, Seq: breakAt})
+	}
+	for _, goal := range systemGoals {
+		if goal.State == stateMissed {
+			found = append(found, Alert{Kind: alertSystem, Name: goal.Name})
+		}
+	}
+	for _, goal := range goals {
+		if goal.State == stateRisk || goal.State == stateOver {
+			found = append(found, Alert{Kind: goal.State, Name: goal.Name})
+		}
+	}
+	return found
+}
+
+func splitGoals(all []GoalStatus) (goals, systemGoals []GoalStatus) {
+	goals, systemGoals = []GoalStatus{}, []GoalStatus{}
+	for _, goal := range all {
+		if isSystemGoal(goal.Name) {
+			systemGoals = append(systemGoals, goal)
+			continue
+		}
+		goals = append(goals, goal)
+	}
+	return goals, systemGoals
+}
+
+// --- Goals ----------------------------------------------------------------------
+
+type goalDefinition struct {
+	name      string
+	unit      string
+	direction string
+	period    string
+	target    float64
+	created   time.Time
+}
+
+type entry struct {
+	at    time.Time
+	value float64
+}
+
+func linkTime(link Link, location *time.Location) (time.Time, bool) {
+	at, err := time.Parse(timeLayout, link.Time)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return at.In(location), true
+}
+
+func goalDefinitions(chain []Link, location *time.Location) (map[string]goalDefinition, []string) {
+	definitions := map[string]goalDefinition{}
+	order := []string{}
+	for _, link := range chain {
+		if link.Kind != kindGoal {
+			continue
+		}
+		previous, known := definitions[link.Target]
+		created, _ := linkTime(link, location)
+		if known {
+			created = previous.created
+		} else {
+			order = append(order, link.Target)
+		}
+		definitions[link.Target] = goalDefinition{
+			name: link.Target, unit: link.Unit, direction: link.Direction,
+			period: link.Period, target: link.Value, created: created,
+		}
+	}
+	return definitions, order
+}
+
+func goalEntries(chain []Link, location *time.Location) map[string][]entry {
+	entries := map[string][]entry{}
+	for _, link := range chain {
+		if link.Kind != kindMeasurement {
+			continue
+		}
+		at, ok := linkTime(link, location)
+		if !ok {
+			continue
+		}
+		entries[link.Target] = append(entries[link.Target], entry{at: at, value: link.Value})
+	}
+	return entries
+}
+
+func goalStatuses(chain []Link, now time.Time) []GoalStatus {
+	definitions, order := goalDefinitions(chain, now.Location())
+	entries := goalEntries(chain, now.Location())
+	statuses := make([]GoalStatus, 0, len(order))
+	for _, name := range order {
+		statuses = append(statuses, goalStatus(definitions[name], entries[name], now))
+	}
+	return statuses
+}
+
+func goalStatus(definition goalDefinition, entries []entry, now time.Time) GoalStatus {
+	if isSystemGoal(definition.name) {
+		return systemGoalStatus(definition, entries)
+	}
+	return ownerGoalStatus(definition, entries, now)
+}
+
+func baseStatus(definition goalDefinition, entries []entry) GoalStatus {
+	return GoalStatus{
+		Name: definition.name, Unit: definition.unit, Direction: definition.direction,
+		Period: definition.period, Target: definition.target, Measurements: len(entries), Recent: []float64{},
+	}
+}
+
+// System measurements are states: the last value counts.
+func systemGoalStatus(definition goalDefinition, entries []entry) GoalStatus {
+	status := baseStatus(definition, entries)
+	if len(entries) == 0 {
+		status.State = stateOpen
+		return status
+	}
+	status.Actual, status.HasActual = entries[len(entries)-1].value, true
+	status.Fulfilment = fulfilment(status.Direction, status.Target, status.Actual)
+	status.State = stateDone
+	if status.Fulfilment < fullFulfilment {
+		status.State = stateMissed
+	}
+	return status
+}
+
+// Owner measurements count up: everything inside the current period adds up.
+func ownerGoalStatus(definition goalDefinition, entries []entry, now time.Time) GoalStatus {
+	status := baseStatus(definition, entries)
+	start := periodStart(definition.period, now)
+	status.Actual = sumBetween(entries, start, periodEnd(definition.period, start))
+	status.HasActual = true
+	status.Fulfilment = fulfilment(status.Direction, status.Target, status.Actual)
+	status.State = ownerState(definition, status.Actual, status.Fulfilment, now)
+	status.Recent = recentTotals(definition.period, entries, now)
+	status.Streak = streak(definition, entries, now)
+	return status
+}
+
+func ownerState(definition goalDefinition, actual, fulfilled float64, now time.Time) string {
+	if fulfilled >= fullFulfilment {
+		return stateDone
+	}
+	if definition.direction == directionMax {
+		return stateOver
+	}
+	if isBehind(definition, actual, now) {
+		return stateRisk
+	}
+	return stateOpen
+}
+
+func isBehind(definition goalDefinition, actual float64, now time.Time) bool {
+	switch definition.period {
+	case periodDay:
+		return now.Hour() >= riskHour
+	case periodWeek:
+		return weekShareElapsed(now)-progressShare(actual, definition.target) > weekRiskMargin
+	}
+	return false
+}
+
+func weekShareElapsed(now time.Time) float64 {
+	start := periodStart(periodWeek, now)
+	return now.Sub(start).Hours() / (daysPerWeek * 24)
+}
+
+func progressShare(actual, target float64) float64 {
+	if target <= noTarget {
+		return 1
+	}
+	return actual / target
+}
+
+func dayStart(at time.Time) time.Time {
+	return time.Date(at.Year(), at.Month(), at.Day(), startOfDayHour, 0, 0, 0, at.Location())
+}
+
+// periodStart: Monday starts the week; a total goal has no start.
+func periodStart(period string, now time.Time) time.Time {
+	switch period {
+	case periodDay:
+		return dayStart(now)
+	case periodWeek:
+		daysSinceMonday := (int(now.Weekday()) + daysPerWeek - 1) % daysPerWeek
+		return dayStart(now).AddDate(0, 0, -daysSinceMonday)
+	}
+	return time.Time{}
+}
+
+func periodEnd(period string, start time.Time) time.Time {
+	switch period {
+	case periodDay:
+		return start.AddDate(0, 0, 1)
+	case periodWeek:
+		return start.AddDate(0, 0, daysPerWeek)
+	}
+	return time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+}
+
+func sumBetween(entries []entry, start, end time.Time) float64 {
+	sum := 0.0
+	for _, e := range entries {
+		if !e.at.Before(start) && e.at.Before(end) {
+			sum += e.value
+		}
+	}
+	return sum
+}
+
+func recentTotals(period string, entries []entry, now time.Time) []float64 {
+	count := map[string]int{periodDay: recentDays, periodWeek: recentWeeks}[period]
+	totals := []float64{}
+	current := periodStart(period, now)
+	for back := count - 1; back >= 0; back-- {
+		start := shiftPeriod(period, current, -back)
+		totals = append(totals, sumBetween(entries, start, periodEnd(period, start)))
+	}
+	return totals
+}
+
+func shiftPeriod(period string, start time.Time, steps int) time.Time {
+	if period == periodWeek {
+		return start.AddDate(0, 0, steps*daysPerWeek)
+	}
+	return start.AddDate(0, 0, steps)
+}
+
+// streak counts fulfilled days in a row, ending today (if already done) or yesterday.
+func streak(definition goalDefinition, entries []entry, now time.Time) int {
+	if definition.period != periodDay {
+		return 0
+	}
+	firstDay := dayStart(definition.created)
+	count := 0
+	for back := daysBackToToday; back < maxStreakDays; back++ {
+		day := dayStart(now).AddDate(0, 0, -back)
+		if day.Before(firstDay) {
+			break
+		}
+		done := fulfilment(definition.direction, definition.target, sumBetween(entries, day, day.AddDate(0, 0, 1))) >= fullFulfilment
+		if back == daysBackToToday && !done {
+			continue
+		}
+		if !done {
+			break
+		}
+		count++
+	}
+	return count
+}
+
+func fulfilment(direction string, target, actual float64) float64 {
+	if direction == directionMax {
+		return fulfilmentAtMost(target, actual)
+	}
+	return fulfilmentAtLeast(target, actual)
+}
+
+func fulfilmentAtLeast(target, actual float64) float64 {
+	if target <= noTarget {
+		return fullFulfilment
+	}
+	return math.Max(0, actual/target*fullFulfilment)
+}
+
+func fulfilmentAtMost(target, actual float64) float64 {
+	if actual <= target {
+		return fullFulfilment
+	}
+	if target <= noTarget {
+		return 0
+	}
+	return target / actual * fullFulfilment
+}
+
+// --- Events (the story a human reads) ------------------------------------------------
+
+func periodKey(period string, at time.Time) string {
+	switch period {
+	case periodDay:
+		return at.Format(dayLayout)
+	case periodWeek:
+		year, week := at.ISOWeek()
+		return fmt.Sprintf(isoWeekLayout, year, week)
+	}
+	return totalPeriodKey
+}
+
+func events(chain []Link, texts []TextVersion, now time.Time) []Event {
+	titles := map[int64]string{}
+	for _, text := range texts {
+		titles[text.Seq] = text.Title
+	}
+	definitions := map[string]goalDefinition{}
+	sums := map[string]float64{}
+	story := []Event{}
+	for _, link := range chain {
+		event, ok := eventFor(link, definitions, sums, titles, now.Location())
+		if ok {
+			story = append(story, event)
+		}
+	}
+	slices.Reverse(story)
+	return story[:min(len(story), eventCount)]
+}
+
+func eventFor(link Link, definitions map[string]goalDefinition, sums map[string]float64, titles map[int64]string, location *time.Location) (Event, bool) {
+	at, ok := linkTime(link, location)
+	if !ok || link.Source != sourceOwner {
+		return Event{}, false
+	}
+	switch link.Kind {
+	case kindGoal:
+		definitions[link.Target] = goalDefinition{name: link.Target, unit: link.Unit, direction: link.Direction, period: link.Period, target: link.Value}
+		return Event{Time: link.Time, Kind: eventGoal, Name: link.Target, Target: link.Value, Unit: link.Unit, Period: link.Period}, true
+	case kindMeasurement:
+		return progressEvent(link, at, definitions[link.Target], sums), true
+	case kindText:
+		return Event{Time: link.Time, Kind: eventText, Name: titles[link.Seq], Value: link.Value}, true
+	case kindRejected:
+		return Event{Time: link.Time, Kind: eventRejected, Name: rejectedName(link)}, true
+	}
+	return Event{}, false
+}
+
+func progressEvent(link Link, at time.Time, definition goalDefinition, sums map[string]float64) Event {
+	key := link.Target + fieldSeparator + periodKey(definition.period, at)
+	before := sums[key]
+	sums[key] = before + link.Value
+	kind := eventProgress
+	crossed := before < definition.target && sums[key] >= definition.target
+	if definition.direction == directionMin && crossed {
+		kind = eventReached
+	}
+	return Event{
+		Time: link.Time, Kind: kind, Name: link.Target, Value: link.Value, Total: sums[key],
+		Target: definition.target, Unit: definition.unit, Period: definition.period,
+	}
+}
+
+func rejectedName(link Link) string {
+	if link.Attempt == kindText {
+		return ""
+	}
+	return link.Target
+}
+
+// --- Technical details ------------------------------------------------------------
+
+// detectsForgery is the proof behind every "KETTE OK": a copy of the chain is forged
+// in memory and verifyChain must catch it.
+func detectsForgery(chain []Link) bool {
+	if len(chain) == 0 {
+		return false
+	}
+	forged := slices.Clone(chain)
+	forged[len(forged)-1].Value++
+	return verifyChain(forged) != 0
+}
+
+func countLinks(chain []Link, texts []TextVersion) Counters {
+	counters := Counters{Links: len(chain), Versions: len(texts), Texts: len(distinctTitles(texts))}
+	for _, link := range chain {
+		switch {
+		case link.Kind == kindStart:
+			counters.Starts++
+		case link.Kind == kindGoal && !isSystemGoal(link.Target):
+			counters.Goals++
+		case isOwnerMeasurement(link):
+			counters.Measurements++
+		case link.Kind == kindRejected:
+			counters.Rejected++
+		case link.Kind == kindScan:
+			counters.Scans++
+		case link.Kind == kindReaction:
+			counters.Reactions++
+		}
+	}
+	return counters
+}
+
+func distinctTitles(texts []TextVersion) []string {
+	titles := []string{}
+	for _, text := range texts {
+		if !slices.Contains(titles, text.Title) {
+			titles = append(titles, text.Title)
+		}
+	}
+	return titles
+}
+
+func activity(chain []Link, now time.Time) []DayCount {
+	perDay := map[string]int{}
+	for _, link := range chain {
+		at, ok := linkTime(link, now.Location())
+		if !ok {
+			continue
+		}
+		perDay[at.Format(dayLayout)]++
+	}
+	days := make([]DayCount, 0, activityDays)
+	for offset := activityDays - 1; offset >= 0; offset-- {
+		day := now.AddDate(0, 0, -offset).Format(dayLayout)
+		days = append(days, DayCount{Day: day, Count: perDay[day]})
+	}
+	return days
+}
+
+func lastOfKind(chain []Link, kind string) *Link {
+	for _, link := range slices.Backward(chain) {
+		if link.Kind == kind {
+			return &link
+		}
 	}
 	return nil
 }
 
-// Task: initialize; Input: opened core; State: schema/settings/sessions/events; Effect: additive schema + atomic session start; Dependencies: SQLite; Verify: migration/reopen tests.
-func (c *core) initialize() error {
-	tx, err := c.db.Begin()
-	if err != nil {
-		return err
+func latestOfKind(chain []Link, kind string, limit int) []Link {
+	found := []Link{}
+	for _, link := range slices.Backward(chain) {
+		if len(found) == limit {
+			break
+		}
+		if link.Kind == kind {
+			found = append(found, link)
+		}
 	}
-	defer tx.Rollback()
-	var version int
-	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
-		return err
-	}
-	if version != 0 && version != schemaVersion {
-		return fmt.Errorf("unsupported schema version %d", version)
-	}
-	const schema = `
-CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS sessions(session_id TEXT PRIMARY KEY, started_at TEXT NOT NULL, ended_at TEXT);
-CREATE TABLE IF NOT EXISTS events(
- sequence INTEGER PRIMARY KEY AUTOINCREMENT,
- id TEXT NOT NULL UNIQUE, timestamp TEXT NOT NULL, session_id TEXT NOT NULL REFERENCES sessions(session_id),
- correlation_id TEXT NOT NULL, source TEXT NOT NULL, event_type TEXT NOT NULL,
- status TEXT NOT NULL CHECK(status IN ('OK','ERROR')), duration_ms INTEGER CHECK(duration_ms IS NULL OR duration_ms >= 0), message TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS events_correlation ON events(correlation_id,sequence);
-CREATE INDEX IF NOT EXISTS events_type ON events(event_type,sequence);
-CREATE TABLE IF NOT EXISTS checks(id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL);
-PRAGMA user_version=2;`
-	if _, err := tx.Exec(schema); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(measurementSchema); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ledgerSchema); err != nil {
-		return err
-	}
-	if _, err := tx.Exec("INSERT OR IGNORE INTO settings(key,value) VALUES('theme',?),('active_station',?)", defaultTheme, defaultStation); err != nil {
-		return err
-	}
-	if _, err := tx.Exec("INSERT INTO sessions(session_id,started_at) VALUES(?,?)", c.sessionID, timestamp(c.startedAt)); err != nil {
-		return err
-	}
-	if err := c.appendEvent(tx, c.sessionID, sourceCore, "session_started", statusOK, "Lokaler CORE gestartet.", nil); err != nil {
-		return err
-	}
-	if err := c.recordCounters(tx); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return found
 }
 
-// Task: append; Input: transaction + event metadata; State: writes events; Effect: ordered immutable audit row/error; Dependencies: injected clock/ID; Verify: exact JSON/transaction tests.
-func (c *core) appendEvent(tx *sql.Tx, correlation, source, eventType, status, message string, duration *int64) error {
-	id, err := c.id()
-	if err != nil {
-		return err
+func textSummaries(chain []Link, texts []TextVersion) []TextSummary {
+	times := map[int64]string{}
+	for _, link := range chain {
+		times[link.Seq] = link.Time
 	}
-	event := Event{ID: id, Timestamp: timestamp(c.clock()), SessionID: c.sessionID, CorrelationID: correlation, Source: source, EventType: eventType, Status: status, DurationMS: duration, Message: message}
-	_, err = tx.Exec("INSERT INTO events(id,timestamp,session_id,correlation_id,source,event_type,status,duration_ms,message) VALUES(?,?,?,?,?,?,?,?,?)", event.ID, event.Timestamp, event.SessionID, event.CorrelationID, event.Source, event.EventType, event.Status, event.DurationMS, event.Message)
-	if err != nil {
-		return err
+	summaries := []TextSummary{}
+	for _, title := range distinctTitles(texts) {
+		latest, _ := latestText(texts, title)
+		summaries = append(summaries, TextSummary{
+			Title: title, Content: latest.Content, Lines: countLines(latest.Content),
+			Versions: countVersions(texts, title), Time: times[latest.Seq],
+		})
 	}
-	return c.appendLedger(tx, "event", event.ID, event)
+	return summaries
 }
 
-// Task: transact; Input: action callback; State: serialized SQLite transaction; Effect: commit or rollback; Dependencies: mutex/SQLite; Verify: race/rollback tests.
-func (c *core) transact(action func(*sql.Tx) error) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed {
-		return errors.New("CORE is closed")
+func countVersions(texts []TextVersion, title string) int {
+	count := 0
+	for _, text := range texts {
+		if text.Title == title {
+			count++
+		}
 	}
-	tx, err := c.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := action(tx); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return count
 }
 
-// Task: confirm; Input: UI action + transaction callback; State: audit/store; Effect: atomic action snapshot/error; Dependencies: transact; Verify: facade integration tests.
-func (c *core) confirm(eventType, message string, mutate func(*sql.Tx) error) (Snapshot, error) {
-	var snapshot Snapshot
-	err := c.transact(func(tx *sql.Tx) error {
-		correlation, err := c.id()
-		if err != nil {
-			return err
-		}
-		if mutate != nil {
-			if err := mutate(tx); err != nil {
-				return err
-			}
-		}
-		if err := c.appendEvent(tx, correlation, sourceDesktop, eventType, statusOK, message, nil); err != nil {
-			return err
-		}
-		if err := c.recordCounters(tx); err != nil {
-			return err
-		}
-		snapshot, err = c.snapshot(tx)
-		return err
-	})
-	return snapshot, err
-}
+// =============================================================================
+// 5. SENSOR (CONTROL LOOP)
+//
+//	Task:         perceive
+//	Input:        program folder (read only), last snapshot data/snapshot.json, chain
+//	State:        writes data/snapshot.json and data/berichte/; the chain only via Kernel.Send
+//	Effect:       SCAN, MESSUNG and REAKTION links; only at start and on change
+//	Dependencies: kernel, file system, clock
+//	Check:        no link without change; a duplicate triggers a report and a REAKTION
+// =============================================================================
 
-// Task: reject; Input: invalid action + safe message; State: audit; Effect: persist ERROR then return validation error; Dependencies: transact; Verify: invalid navigation/theme/query tests.
-func (c *core) rejectAction(eventType, message string) error {
-	err := c.transact(func(tx *sql.Tx) error {
-		correlation, err := c.id()
-		if err != nil {
-			return err
-		}
-		if err := c.appendEvent(tx, correlation, sourceDesktop, eventType, statusError, message, nil); err != nil {
-			return err
-		}
-		return c.recordCounters(tx)
-	})
-	if err != nil {
-		return err
-	}
-	return userError{message}
-}
-
-// Task: inspect; Input: none; State: reads store/writes UI audit; Effect: consistent confirmed snapshot; Dependencies: core; Verify: snapshot tests.
-func (a *App) Snapshot() (Snapshot, error) {
-	return a.core.confirm("ui_snapshot", "CORE-Zustand angefordert.", nil)
-}
-
-// Task: navigate; Input: manifest station ID; State: settings/audit; Effect: confirmed active station; Dependencies: manifest/SQLite; Verify: all station navigation tests.
-func (a *App) OpenStation(id string) (Snapshot, error) {
-	if id != defaultStation {
-		return Snapshot{}, a.core.rejectAction("ui_navigation", "Station ist PLATZHALTER und besitzt keine eigene Ansicht.")
-	}
-	return a.core.confirm("ui_navigation", "Station geöffnet: "+id, func(tx *sql.Tx) error {
-		_, err := tx.Exec("UPDATE settings SET value=? WHERE key='active_station'", id)
-		return err
-	})
-}
-
-// Task: recolor; Input: allowlisted theme ID; State: SQLite settings/audit; Effect: confirmed persistent theme; Dependencies: SQLite; Verify: four themes/reopen tests.
-func (a *App) SetTheme(theme string) (Snapshot, error) {
-	if !validTheme(theme) {
-		return Snapshot{}, a.core.rejectAction("theme_changed", "Unbekannte Akzentfarbe abgewiesen.")
-	}
-	return a.core.confirm("theme_changed", "Akzentfarbe gespeichert: "+theme, func(tx *sql.Tx) error {
-		_, err := tx.Exec("UPDATE settings SET value=? WHERE key='theme'", theme)
-		return err
-	})
-}
-
-// Task: allowlist; Input: theme ID; State: none; Effect: boolean; Dependencies: none; Verify: theme table.
-func validTheme(theme string) bool {
-	return theme == "red" || theme == "green" || theme == "blue" || theme == "purple"
-}
-
-// Task: process; Input: SignalInput; State: transactional audit; Effect: deterministic result + confirmed snapshot or logged validation error; Dependencies: evaluateSignal; Verify: valid/error/correlation tests.
-func (a *App) SubmitSignal(input SignalInput) (SignalReply, error) {
-	c := a.core
-	started := c.clock()
-	result, validation := evaluateSignal(input.Text)
-	var reply SignalReply
-	err := c.transact(func(tx *sql.Tx) error {
-		correlation, err := c.id()
-		if err != nil {
-			return err
-		}
-		if err := c.appendEvent(tx, correlation, sourceSignal, "signal_received", statusOK, "Signal empfangen; Inhalt wird nicht im Ereignislog gespeichert.", nil); err != nil {
-			return err
-		}
-		if validation != nil {
-			if err := c.appendEvent(tx, correlation, sourceCore, "signal_validation", statusError, validation.Error(), nil); err != nil {
-				return err
-			}
-			return c.recordCounters(tx)
-		}
-		if err := c.appendEvent(tx, correlation, sourceCore, "signal_validation", statusOK, "Signal validiert.", nil); err != nil {
-			return err
-		}
-		duration := c.clock().Sub(started).Milliseconds()
-		if duration < 0 {
-			duration = 0
-		}
-		message := fmt.Sprintf("Deterministisch verarbeitet: Klasse=%s; Wörter=%d; Zeichen=%d; SHA256=%s", result.Classification, result.WordCount, result.CharacterCount, result.Digest)
-		if err := c.appendEvent(tx, correlation, sourceCore, "signal_processed", statusOK, message, &duration); err != nil {
-			return err
-		}
-		if err := c.recordCounters(tx); err != nil {
-			return err
-		}
-		reply.Signal = result
-		reply.Snapshot, err = c.snapshot(tx)
-		return err
-	})
-	if err != nil {
-		return SignalReply{}, err
-	}
-	if validation != nil {
-		return SignalReply{}, validation
-	}
-	return reply, nil
-}
-
-// Task: query; Input: bounded status/correlation filters; State: audit/read events; Effect: EventPage; Dependencies: SQL parameters; Verify: injection/filter/limit tests.
-func (a *App) FindEvents(query EventQuery) (EventPage, error) {
-	if query.Limit == 0 {
-		query.Limit = maxEventLimit
-	}
-	if query.Limit < 1 || query.Limit > maxEventLimit {
-		return EventPage{}, a.core.rejectAction("events_queried", "Ereignislimit muss zwischen 1 und 200 liegen.")
-	}
-	if query.Status != "" && query.Status != statusOK && query.Status != statusError {
-		return EventPage{}, a.core.rejectAction("events_queried", "Ungültiger Ereignisstatus.")
-	}
-	if len(query.CorrelationID) > randomIDBytes*2 {
-		return EventPage{}, a.core.rejectAction("events_queried", "Korrelations-ID ist zu lang.")
-	}
-	var page EventPage
-	err := a.core.transact(func(tx *sql.Tx) error {
-		correlation, err := a.core.id()
-		if err != nil {
-			return err
-		}
-		if err := a.core.appendEvent(tx, correlation, sourceDesktop, "events_queried", statusOK, "Persistierte Ereignisse gefiltert.", nil); err != nil {
-			return err
-		}
-		if err := tx.QueryRow("SELECT COUNT(*) FROM events WHERE (?='' OR status=?) AND (?='' OR correlation_id=?)", query.Status, query.Status, query.CorrelationID, query.CorrelationID).Scan(&page.Total); err != nil {
-			return err
-		}
-		if err := a.core.recordCounters(tx); err != nil {
-			return err
-		}
-		page.Events, err = readEvents(tx, query)
-		return err
-	})
-	return page, err
-}
-
-// Task: decode; Input: transaction + validated EventQuery; State: reads events; Effect: newest-first bounded exact events; Dependencies: SQLite; Verify: ordering/JSON tests.
-func readEvents(tx *sql.Tx, query EventQuery) ([]Event, error) {
-	rows, err := tx.Query("SELECT id,timestamp,session_id,correlation_id,source,event_type,status,duration_ms,message FROM events WHERE (?='' OR status=?) AND (?='' OR correlation_id=?) ORDER BY sequence DESC LIMIT ?", query.Status, query.Status, query.CorrelationID, query.CorrelationID, query.Limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	events := make([]Event, 0)
-	for rows.Next() {
-		var event Event
-		var duration sql.NullInt64
-		if err := rows.Scan(&event.ID, &event.Timestamp, &event.SessionID, &event.CorrelationID, &event.Source, &event.EventType, &event.Status, &duration, &event.Message); err != nil {
-			return nil, err
-		}
-		if duration.Valid {
-			value := duration.Int64
-			event.DurationMS = &value
-		}
-		events = append(events, event)
-	}
-	return events, rows.Err()
-}
-
-// Task: measure; Input: current transaction; State: reads actual store; Effect: coherent Snapshot; Dependencies: manifest/time/queries; Verify: integration metrics tests.
-func (c *core) snapshot(tx *sql.Tx) (Snapshot, error) {
-	now := c.clock().UTC()
-	s := Snapshot{AppName: appName, Anchor: anchorName, Owner: ownerName, Version: appVersion, SessionID: c.sessionID, CoreStatus: statusOK, StartedAt: timestamp(c.startedAt), DataPath: c.dataPath, UptimeSeconds: int64(now.Sub(c.startedAt) / time.Second), Stations: c.stations}
-	if s.UptimeSeconds < 0 {
-		s.UptimeSeconds = 0
-	}
-	if err := tx.QueryRow("SELECT value FROM settings WHERE key='theme'").Scan(&s.Theme); err != nil {
-		return s, err
-	}
-	if !validTheme(s.Theme) {
-		return s, errors.New("stored theme violates contract")
-	}
-	if err := tx.QueryRow("SELECT value FROM settings WHERE key='active_station'").Scan(&s.ActiveStation); err != nil {
-		return s, err
-	}
-	if err := tx.QueryRow("SELECT COUNT(*) FROM sessions").Scan(&s.Metrics.AppStarts); err != nil {
-		return s, err
-	}
-	if err := tx.QueryRow("SELECT COUNT(*), COALESCE(SUM(event_type='signal_processed' AND status='OK'),0), COALESCE(SUM(event_type='signal_validation' AND status='ERROR'),0) FROM events").Scan(&s.Metrics.EventsTotal, &s.Metrics.SignalsOK, &s.Metrics.SignalsError); err != nil {
-		return s, err
-	}
-	var err error
-	s.Events, err = readEvents(tx, EventQuery{Limit: maxEventLimit})
-	if err != nil {
-		return s, err
-	}
-	s.Sessions, err = c.readSessions(tx)
-	if err != nil {
-		return s, err
-	}
-	s.Checks, err = readChecks(tx)
-	if err != nil {
-		return s, err
-	}
-	s.Activity, err = readActivity(tx, now)
-	if err != nil {
-		return s, err
-	}
-	s.Boundaries = boundaries()
-	s.Requirements = []Requirement{}
-	if err := c.snapshotMeasurements(tx, &s); err != nil {
-		return s, err
-	}
-	s.ChainHead, err = readHead(tx)
-	if err != nil {
-		return s, err
-	}
-	return s, nil
-}
-
-// Task: read; Input: transaction/current session; State: sessions; Effect: actual sessions, incomplete historic ends UNKNOWN; Dependencies: SQLite; Verify: close/reopen tests.
-func (c *core) readSessions(tx *sql.Tx) ([]Session, error) {
-	rows, err := tx.Query("SELECT session_id,started_at,ended_at FROM sessions ORDER BY rowid DESC LIMIT ?", maxSessionLimit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	sessions := make([]Session, 0)
-	for rows.Next() {
-		var session Session
-		var ended sql.NullString
-		if err := rows.Scan(&session.SessionID, &session.StartedAt, &ended); err != nil {
-			return nil, err
-		}
-		session.Status = statusUnknown
-		if session.SessionID == c.sessionID {
-			session.Status = "ACTIVE"
-		}
-		if ended.Valid {
-			value := ended.String
-			session.EndedAt = &value
-			session.Status = "CLOSED"
-		}
-		sessions = append(sessions, session)
-	}
-	return sessions, rows.Err()
-}
-
-// Task: initialize; Input: none; State: none; Effect: unexecuted check descriptors; Dependencies: none; Verify: UNKNOWN before run.
-func defaultChecks() []Check {
-	return []Check{{"sqlite", "SQLite quick_check", statusUnknown, "Noch nicht ausgeführt."}, {"events", "Ereignisvertrag", statusUnknown, "Noch nicht ausgeführt."}, {"determinism", "Determinismus", statusUnknown, "Noch nicht ausgeführt."}}
-}
-
-// Task: read; Input: transaction; State: checks; Effect: last confirmed check values/UNKNOWN; Dependencies: SQLite; Verify: before/after check tests.
-func readChecks(tx *sql.Tx) ([]Check, error) {
-	var detail string
-	err := tx.QueryRow("SELECT detail FROM measurements WHERE metric='checks_result' ORDER BY sequence DESC LIMIT 1").Scan(&detail)
-	if errors.Is(err, sql.ErrNoRows) {
-		return defaultChecks(), nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var checks []Check
-	if err := json.Unmarshal([]byte(detail), &checks); err != nil {
-		return nil, err
-	}
-	return checks, nil
-}
-
-// Task: check; Input: none; State: real database/check rows/audit; Effect: confirmed limited self-checks; Dependencies: SQLite/pure function; Verify: check integration; not an intrusion scanner.
-func (a *App) RunChecks() (Snapshot, error) {
-	return a.core.confirm("checks_completed", "CORE-Selbstprüfungen ausgeführt; kein Sicherheits- oder Repository-Scan.", func(tx *sql.Tx) error {
-		checks := defaultChecks()
-		var integrity string
-		if err := tx.QueryRow("PRAGMA quick_check").Scan(&integrity); err != nil {
-			return err
-		}
-		checks[0].Status = statusOK
-		checks[0].Message = "SQLite meldet: " + integrity
-		if integrity != "ok" {
-			checks[0].Status = statusCritical
-		}
-		var invalid int
-		if err := tx.QueryRow("SELECT COUNT(*) FROM events WHERE id='' OR timestamp='' OR session_id='' OR correlation_id='' OR source='' OR event_type='' OR message='' OR status NOT IN ('OK','ERROR') OR duration_ms<0").Scan(&invalid); err != nil {
-			return err
-		}
-		checks[1].Status = statusOK
-		checks[1].Message = fmt.Sprintf("%d Datensätze verletzen Pflichtfelder oder Statusregeln.", invalid)
-		if invalid != 0 {
-			checks[1].Status = statusCritical
-		}
-		first, firstErr := evaluateSignal("LYKOS   Software\nCORE")
-		second, secondErr := evaluateSignal("LYKOS   Software\nCORE")
-		checks[2].Status = statusOK
-		checks[2].Message = "Identischer Prüfeingang liefert identisches Ergebnis; keine Modell- oder Shell-Ausführung."
-		if firstErr != nil || secondErr != nil || first != second {
-			checks[2].Status = statusCritical
-			checks[2].Message = "Determinismus-Prüfung fehlgeschlagen."
-		}
-		passed := int64(0)
-		for _, check := range checks {
-			if check.Status == statusOK {
-				passed++
-			}
-		}
-		evidence, err := canonicalJSON(checks)
-		if err != nil {
-			return err
-		}
-		if err := a.core.appendMeasurement(tx, "checks_result", passed, "checks", "core-self-check", string(evidence)); err != nil {
-			return err
-		}
-		if err := a.core.appendMeasurement(tx, "checks_passed", passed, "checks", "core-self-check", "Three explicitly executed limited CORE checks; not a security scan."); err != nil {
-			return err
-		}
-		for _, check := range checks {
-			if _, err := tx.Exec("INSERT INTO checks(id,name,status,message) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,status=excluded.status,message=excluded.message", check.ID, check.Name, check.Status, check.Message); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-// Task: aggregate; Input: transaction + explicit now; State: reads signal events; Effect: exact rolling minute buckets; Dependencies: timestamp parsing; Verify: minute-boundary test.
-func readActivity(tx *sql.Tx, now time.Time) ([]ActivityBucket, error) {
-	last := now.UTC().Truncate(time.Minute)
-	first := last.Add(-time.Duration(activityMinutes-1) * time.Minute)
-	buckets := make([]ActivityBucket, activityMinutes)
-	for i := range buckets {
-		buckets[i].Timestamp = timestamp(first.Add(time.Duration(i) * time.Minute))
-	}
-	// julianday avoids lexical RFC3339 fractional-second ordering traps.
-	rows, err := tx.Query("SELECT timestamp,event_type,status FROM events WHERE julianday(timestamp)>=julianday(?) AND event_type IN ('signal_received','signal_processed','signal_validation')", timestamp(first))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var stamp, kind, status string
-		if err := rows.Scan(&stamp, &kind, &status); err != nil {
-			return nil, err
-		}
-		at, err := time.Parse(time.RFC3339Nano, stamp)
-		if err != nil {
-			return nil, err
-		}
-		index := int(at.UTC().Truncate(time.Minute).Sub(first) / time.Minute)
-		if index < 0 || index >= len(buckets) {
-			continue
-		}
-		switch {
-		case kind == "signal_received":
-			buckets[index].Received++
-		case kind == "signal_processed" && status == statusOK:
-			buckets[index].Processed++
-		case kind == "signal_validation" && status == statusError:
-			buckets[index].Rejected++
-		}
-	}
-	return buckets, rows.Err()
-}
-
-// Task: declare; Input: implemented capabilities; State: none; Effect: explicit trust-boundary inventory; Dependencies: architecture; Verify: boundary/PH parity tests.
-func boundaries() []Boundary {
-	return []Boundary{
-		{"BR-01", "API", "WebView → Go · Cockpit-API", "LOKAL / EINGANG", "AKTIV", "Typisierte Eingaben; Allowlist; Grenzen; parametrisierte SQL-Queries; Ereignislog.", "Code im lokalen Renderer kann die freigegebene Brücke aufrufen; keine Authentisierung gegen denselben Windows-Benutzer.", ""},
-		{"BR-02", "DATEI / SQL", "Go → SQLite und Datenverzeichnis", "LOKAL / LESEN + SCHREIBEN", "AKTIV", "AppData-Pfad; Append-only-Ereignisse/Messungen; Hash-Kette; Transaktionen; Blatt-Symlinks abgewiesen.", "Windows-ACLs werden geerbt; kein Schutz gegen kompromittiertes Benutzerkonto, Admin oder TOCTOU.", ""},
-		{"BR-03", "RESSOURCEN", "Eingebettetes HTML / CSS / JavaScript", "LOKAL / ANZEIGE", "AKTIV", "Offline-Assets; CSP; keine externen URLs oder Shell-Ausführung.", "Wails benötigt Inline-Runtime-Skripte; CSP erlaubt unsafe-inline. WebView2-Laufzeit muss aktuell bleiben.", ""},
-		{"PH-07", "SOCKET", "Socket-Erweiterungen", "GEPLANT", "NICHT AKTIV", "PH-07 · GEPLANT: nur nach separater Protokoll- und Berechtigungsfreigabe.", "Keine Listener und keine Socket-Sensoren durch diesen CORE implementiert. WebView2 kann eigene Laufzeitverbindungen besitzen.", "PH-07"},
-		{"PH-08", "API / PROXY", "Externe APIs und Proxys", "GEPLANT", "NICHT AKTIV", "PH-08 · GEPLANT: Herkunft, Secrets, Ziel-Allowlist und Zustimmung definieren.", "Keine externen API-Aufrufe, kein Proxy und keine universelle Eindring-Erkennung implementiert.", "PH-08"},
-	}
-}
-
-// Task: close; Input: current core; State: session/audit/database; Effect: idempotent orderly shutdown; Dependencies: mutex/SQLite; Verify: close/reopen/error tests.
-func (c *core) close() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed {
-		return nil
-	}
-	c.closed = true
-	tx, err := c.db.Begin()
-	if err != nil {
-		_ = c.db.Close()
-		return err
-	}
-	defer tx.Rollback()
-	if err := c.appendEvent(tx, c.sessionID, sourceCore, "session_ended", statusOK, "Lokaler CORE geordnet beendet.", nil); err != nil {
-		_ = tx.Rollback()
-		_ = c.db.Close()
-		return err
-	}
-	if _, err := tx.Exec("UPDATE sessions SET ended_at=? WHERE session_id=?", timestamp(c.clock()), c.sessionID); err != nil {
-		_ = tx.Rollback()
-		_ = c.db.Close()
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		_ = c.db.Close()
-		return err
-	}
-	return c.db.Close()
-}
-
-// Task: constrain; Input: embedded resource handler; State: HTTP response only; Effect: CSP/nosniff/no external content; Dependencies: Wails internal asset interception; Verify: middleware test.
-func secureAssets(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		response.Header().Set("Content-Security-Policy", contentPolicy)
-		response.Header().Set("X-Content-Type-Options", "nosniff")
-		response.Header().Set("Referrer-Policy", "no-referrer")
-		next.ServeHTTP(response, request)
-	})
-}
-
-// Task: sanitize; Input: binding error; State: logs technical details; Effect: safe German user error; Dependencies: errors/log; Verify: formatter test.
-func formatError(err error) any {
-	var validation userError
-	if errors.As(err, &validation) {
-		return validation.message
-	}
-	log.Printf("CORE action failed: %v", err)
-	return "CORE-Aktion fehlgeschlagen. Technischen Befund prüfen; keine Bestätigung erhalten."
-}
-
-// Task: launch; Input: OS user config root; State: dedicated data directory/desktop; Effect: native Wails WebView2 window; Dependencies: installed WebView2 Runtime; Verify: mandatory Windows local smoke test.
-func main() {
-	root, err := os.UserConfigDir()
-	if err != nil {
-		log.Printf("Datenpfad nicht verfügbar: %v", err)
-		return
-	}
-	c, err := openCore(filepath.Join(root, appName), time.Now, newID)
-	if err != nil {
-		log.Printf("LYKOS-CORE konnte nicht gestartet werden: %v", err)
-		return
-	}
-	defer func() {
-		if err := c.close(); err != nil {
-			log.Printf("CORE shutdown failed: %v", err)
-		}
-	}()
-	assets, err := fs.Sub(embeddedAssets, "frontend")
-	if err != nil {
-		log.Printf("Offline-Ressourcen fehlen: %v", err)
-		return
-	}
-	app := &App{core: c}
-	err = wails.Run(&options.App{
-		Title: appName + " · Messen über Zeit", Width: windowWidth, Height: windowHeight, MinWidth: minWindowWidth, MinHeight: minWindowHeight,
-		BackgroundColour: options.NewRGB(5, 5, 5),
-		AssetServer:      &assetserver.Options{Assets: assets, Middleware: secureAssets},
-		Bind:             []interface{}{app}, ErrorFormatter: formatError,
-		EnableDefaultContextMenu: false, EnableFraudulentWebsiteDetection: false,
-		Windows: &windows.Options{Theme: windows.Dark, WebviewUserDataPath: filepath.Join(root, appName, "webview2"), DisablePinchZoom: true,
-			Messages: &windows.Messages{
-				InstallationRequired: "Die separate WebView2-Laufzeit fehlt. Installation nur nach deiner Zustimmung; Microsoft Edge ist nicht erforderlich.",
-				UpdateRequired:       "Die WebView2-Laufzeit muss aktualisiert werden.", MissingRequirements: "Laufzeit fehlt", Webview2NotInstalled: "WebView2-Laufzeit nicht installiert",
-				Error: "LYKOS-Startfehler", FailedToInstall: "WebView2-Installation fehlgeschlagen.", DownloadPage: "WebView2-Laufzeit erforderlich. Downloadseite nur nach Bestätigung öffnen. Mindestversion: ",
-				PressOKToInstall: "OK bestätigt die Laufzeitinstallation.", ContactAdmin: "Bitte die separate WebView2-Laufzeit installieren.", InvalidFixedWebview2: "Der angegebene WebView2-Laufzeitpfad ist ungültig.", WebView2ProcessCrash: "WebView2 wurde beendet. LYKOS bitte neu starten.",
-			}},
-		OnStartup: func(ctx context.Context) { app.ctx = ctx },
-		OnShutdown: func(context.Context) {
-			if err := c.close(); err != nil {
-				log.Printf("CORE shutdown failed: %v", err)
-			}
-		},
-	})
-	if err != nil {
-		log.Printf("Desktopfenster konnte nicht geöffnet werden: %v", err)
-	}
-}
-
-// LYKOS-CJSON-1 is project canonical JSON, not an RFC8785/JCS claim.
-// Ordered typed fields, UTF-8, integer numbers, no whitespace/newline, HTML escaping off.
+// System goal names are stored in the chain and must never change.
 const (
-	chainGenesis    = "0000000000000000000000000000000000000000000000000000000000000000"
-	canonicalFormat = "LYKOS-CJSON-1"
+	goalChainIntact    = systemPrefix + "Kette intakt"
+	goalSnapshotIntact = systemPrefix + "Snapshot intakt"
+	goalDuplicates     = systemPrefix + "Dubletten"
+	goalEmptyFiles     = systemPrefix + "Leere Dateien"
+	goalChanges        = systemPrefix + "Änderungen"
+	goalSelfTest       = systemPrefix + "Fälschungstest"
 )
 
-type ChainHead struct {
-	Sequence int64  `json:"sequence"`
-	Hash     string `json:"hash"`
-}
-type ChainReport struct {
-	Intact      bool      `json:"intact"`
-	Checked     int64     `json:"checked"`
-	FirstBroken *int64    `json:"first_broken"`
-	Reason      string    `json:"reason"`
-	Head        ChainHead `json:"head"`
-}
-type HeadExport struct {
-	Path     string `json:"path"`
-	Sequence int64  `json:"sequence"`
-	Hash     string `json:"hash"`
-}
-type ledgerEntry struct {
-	Sequence int64           `json:"sequence"`
-	Kind     string          `json:"kind"`
-	Payload  json.RawMessage `json:"payload"`
+const (
+	snapshotName       = "snapshot.json"
+	legacySnapshotName = "scan.json"
+	reportDirName      = "berichte"
+	reportStamp        = "20060102-150405"
+	rootHotspot        = "."
+	unitFiles          = "Dateien"
+	unitState          = "ok"
+	intact             = 1.0
+	broken             = 0.0
+	noDeviation        = 0.0
+	noMinimum          = 0.0
+)
+
+var skippedDirs = []string{"data", ".git", "build", "node_modules"}
+
+type systemGoal struct {
+	Name      string
+	Target    float64
+	Unit      string
+	Direction string
+	Report    string
 }
 
-const ledgerSchema = `
-CREATE TABLE IF NOT EXISTS ledger(
- sequence INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('event','measurement')),
- record_id TEXT NOT NULL, entry_json TEXT NOT NULL, prev_hash TEXT NOT NULL, hash TEXT NOT NULL,
- UNIQUE(kind,record_id));
-CREATE TRIGGER IF NOT EXISTS events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT,'append-only events'); END;
-CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT,'append-only events'); END;
-CREATE TRIGGER IF NOT EXISTS measurements_no_update BEFORE UPDATE ON measurements BEGIN SELECT RAISE(ABORT,'append-only measurements'); END;
-CREATE TRIGGER IF NOT EXISTS measurements_no_delete BEFORE DELETE ON measurements BEGIN SELECT RAISE(ABORT,'append-only measurements'); END;
-CREATE TRIGGER IF NOT EXISTS ledger_no_update BEFORE UPDATE ON ledger BEGIN SELECT RAISE(ABORT,'append-only ledger'); END;
-CREATE TRIGGER IF NOT EXISTS ledger_no_delete BEFORE DELETE ON ledger BEGIN SELECT RAISE(ABORT,'append-only ledger'); END;`
+var systemGoals = []systemGoal{
+	{Name: goalChainIntact, Target: intact, Unit: unitState, Direction: directionMin, Report: "kette"},
+	{Name: goalSnapshotIntact, Target: intact, Unit: unitState, Direction: directionMin, Report: "snapshot"},
+	{Name: goalDuplicates, Target: noDeviation, Unit: unitFiles, Direction: directionMax, Report: "dubletten"},
+	{Name: goalEmptyFiles, Target: noDeviation, Unit: unitFiles, Direction: directionMax, Report: "leere-dateien"},
+	{Name: goalChanges, Target: noMinimum, Unit: unitFiles, Direction: directionMin, Report: "aenderungen"},
+	{Name: goalSelfTest, Target: intact, Unit: unitState, Direction: directionMin, Report: "faelschungstest"},
+}
 
-// Task: canonicalize; Input: typed event/measurement/envelope; State: none; Effect: stable UTF-8 bytes/error; Dependencies: encoding/json; Verify: golden Unicode/escaping vectors.
-func canonicalJSON(value any) ([]byte, error) {
-	var buffer bytes.Buffer
-	encoder := json.NewEncoder(&buffer)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
+type FileInfo struct {
+	Size int64  `json:"size"`
+	Hash string `json:"hash"`
+}
+
+type Snapshot struct {
+	Time  string              `json:"time"`
+	Files map[string]FileInfo `json:"files"`
+}
+
+type Finding struct {
+	Added      []string
+	Changed    []string
+	Removed    []string
+	Duplicates [][]string
+	Empty      []string
+	Hotspot    string
+}
+
+func (f Finding) Changes() int { return len(f.Added) + len(f.Changed) + len(f.Removed) }
+
+func (f Finding) DuplicateFiles() int {
+	count := 0
+	for _, group := range f.Duplicates {
+		count += len(group) - 1
+	}
+	return count
+}
+
+type SensorConfig struct {
+	Root     string
+	DataDir  string
+	Interval time.Duration
+	Clock    func() time.Time
+}
+
+func hashFile(path string) (FileInfo, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return FileInfo{}, err
+	}
+	defer file.Close()
+	sum := sha256.New()
+	size, err := io.Copy(sum, file)
+	if err != nil {
+		return FileInfo{}, err
+	}
+	return FileInfo{Size: size, Hash: hex.EncodeToString(sum.Sum(nil))}, nil
+}
+
+// scanFolder hashes every regular file below root except in skippedDirs.
+// Unreadable entries are logged and skipped, so one locked folder never blinds the sensor.
+func scanFolder(root string) (map[string]FileInfo, error) {
+	files := map[string]FileInfo{}
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		relative, _ := filepath.Rel(root, path)
+		relative = filepath.ToSlash(relative)
+		if err != nil {
+			return skipUnreadable(path == root, relative, entry, err)
+		}
+		if entry.IsDir() && slices.Contains(skippedDirs, relative) {
+			return filepath.SkipDir
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		info, err := hashFile(path)
+		if err != nil {
+			log.Printf("sensor: skipped %s: %v", relative, err)
+			return nil
+		}
+		files[relative] = info
+		return nil
+	})
+	return files, err
+}
+
+func skipUnreadable(isRoot bool, relative string, entry fs.DirEntry, err error) error {
+	if isRoot {
+		return err
+	}
+	log.Printf("sensor: skipped %s: %v", relative, err)
+	if entry != nil && entry.IsDir() {
+		return filepath.SkipDir
+	}
+	return nil
+}
+
+func compareFiles(before, after map[string]FileInfo) Finding {
+	var finding Finding
+	for path, info := range after {
+		previous, existed := before[path]
+		if !existed {
+			finding.Added = append(finding.Added, path)
+			continue
+		}
+		if previous.Hash != info.Hash {
+			finding.Changed = append(finding.Changed, path)
+		}
+	}
+	for path := range before {
+		if _, exists := after[path]; !exists {
+			finding.Removed = append(finding.Removed, path)
+		}
+	}
+	sort.Strings(finding.Added)
+	sort.Strings(finding.Changed)
+	sort.Strings(finding.Removed)
+	finding.Duplicates = duplicates(after)
+	finding.Empty = emptyFiles(after)
+	finding.Hotspot = hotspot(slices.Concat(finding.Added, finding.Changed, finding.Removed))
+	return finding
+}
+
+func duplicates(files map[string]FileInfo) [][]string {
+	byHash := map[string][]string{}
+	for path, info := range files {
+		if info.Size == 0 {
+			continue
+		}
+		byHash[info.Hash] = append(byHash[info.Hash], path)
+	}
+	groups := [][]string{}
+	for _, paths := range byHash {
+		if len(paths) < 2 {
+			continue
+		}
+		sort.Strings(paths)
+		groups = append(groups, paths)
+	}
+	sort.Slice(groups, func(i, j int) bool { return groups[i][0] < groups[j][0] })
+	return groups
+}
+
+func emptyFiles(files map[string]FileInfo) []string {
+	empty := []string{}
+	for path, info := range files {
+		if info.Size == 0 {
+			empty = append(empty, path)
+		}
+	}
+	sort.Strings(empty)
+	return empty
+}
+
+func topFolder(path string) string {
+	folder, _, hasFolder := strings.Cut(path, "/")
+	if !hasFolder {
+		return rootHotspot
+	}
+	return folder
+}
+
+func hotspot(changedPaths []string) string {
+	perFolder := map[string]int{}
+	for _, path := range changedPaths {
+		perFolder[topFolder(path)]++
+	}
+	best, bestCount := "", 0
+	for folder, count := range perFolder {
+		if count > bestCount || (count == bestCount && folder < best) {
+			best, bestCount = folder, count
+		}
+	}
+	return best
+}
+
+// snapshotHash fingerprints the content as sorted lines "path|hash|size".
+func snapshotHash(files map[string]FileInfo) string {
+	paths := make([]string, 0, len(files))
+	for path := range files {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	sum := sha256.New()
+	for _, path := range paths {
+		info := files[path]
+		fmt.Fprintf(sum, "%s|%s|%d\n", path, info.Hash, info.Size)
+	}
+	return hex.EncodeToString(sum.Sum(nil))
+}
+
+var errSnapshotMissing = errors.New("snapshot missing")
+
+// The first version wrote data/scan.json with German keys. It is read once and
+// replaced by snapshot.json on the next save.
+type legacySnapshot struct {
+	Files map[string]struct {
+		Size int64  `json:"groesse"`
+		Hash string `json:"hash"`
+	} `json:"dateien"`
+}
+
+func loadSnapshot(dataDir string) (map[string]FileInfo, error) {
+	content, err := os.ReadFile(filepath.Join(dataDir, snapshotName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return loadLegacySnapshot(filepath.Join(dataDir, legacySnapshotName))
+	}
+	if err != nil {
 		return nil, err
 	}
-	return bytes.TrimSuffix(buffer.Bytes(), []byte{'\n'}), nil
-}
-
-// Task: hash; Input: previous lowercase hexadecimal digest + canonical entry bytes; State: none; Effect: lowercase SHA256; Dependencies: crypto/sha256; Verify: independent golden test.
-func chainHash(previous string, canonical []byte) string {
-	digest := sha256.Sum256(append([]byte(previous), canonical...))
-	return hex.EncodeToString(digest[:])
-}
-
-// Task: read; Input: SQLite transaction; State: ledger; Effect: actual head or explicit genesis; Dependencies: SQLite; Verify: empty/appended chain tests.
-func readHead(tx *sql.Tx) (ChainHead, error) {
-	head := ChainHead{Hash: chainGenesis}
-	err := tx.QueryRow("SELECT sequence,hash FROM ledger ORDER BY sequence DESC LIMIT 1").Scan(&head.Sequence, &head.Hash)
-	if errors.Is(err, sql.ErrNoRows) {
-		return head, nil
+	var snapshot Snapshot
+	if err := json.Unmarshal(content, &snapshot); err != nil {
+		return nil, err
 	}
-	return head, err
+	return snapshot.Files, nil
 }
 
-// Task: append; Input: transaction + typed immutable record; State: ledger; Effect: atomically append canonical chained record; Dependencies: canonicalJSON/SQLite; Verify: rollback/linkage tests.
-func (c *core) appendLedger(tx *sql.Tx, kind, recordID string, payload any) error {
-	if kind != "event" && kind != "measurement" {
-		return errors.New("invalid ledger kind")
+func loadLegacySnapshot(path string) (map[string]FileInfo, error) {
+	content, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, errSnapshotMissing
 	}
-	head, err := readHead(tx)
+	if err != nil {
+		return nil, err
+	}
+	var legacy legacySnapshot
+	if err := json.Unmarshal(content, &legacy); err != nil {
+		return nil, err
+	}
+	files := map[string]FileInfo{}
+	for path, info := range legacy.Files {
+		files[path] = FileInfo{Size: info.Size, Hash: info.Hash}
+	}
+	return files, nil
+}
+
+func writeAtomic(path string, content []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), dirPerm); err != nil {
+		return err
+	}
+	temp := path + ".tmp"
+	if err := os.WriteFile(temp, content, filePerm); err != nil {
+		return err
+	}
+	return os.Rename(temp, path)
+}
+
+func saveSnapshot(dataDir string, files map[string]FileInfo, now time.Time) error {
+	content, err := json.MarshalIndent(Snapshot{Time: now.UTC().Format(timeLayout), Files: files}, "", " ")
 	if err != nil {
 		return err
 	}
-	data, err := canonicalJSON(payload)
-	if err != nil {
+	if err := writeAtomic(filepath.Join(dataDir, snapshotName), content); err != nil {
 		return err
 	}
-	entry, err := canonicalJSON(ledgerEntry{head.Sequence + 1, kind, json.RawMessage(data)})
-	if err != nil {
-		return err
+	err = os.Remove(filepath.Join(dataDir, legacySnapshotName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
-	_, err = tx.Exec("INSERT INTO ledger(sequence,kind,record_id,entry_json,prev_hash,hash) VALUES(?,?,?,?,?,?)", head.Sequence+1, kind, recordID, string(entry), head.Hash, chainHash(head.Hash, entry))
 	return err
 }
 
-// Task: reconstruct; Input: transaction + ledger reference; State: reads immutable source row; Effect: canonical typed payload; Dependencies: exact DTO field order; Verify: source-row manipulation tests.
-func sourcePayload(tx *sql.Tx, kind, id string) ([]byte, error) {
-	if kind == "event" {
-		var value Event
-		var duration sql.NullInt64
-		err := tx.QueryRow("SELECT id,timestamp,session_id,correlation_id,source,event_type,status,duration_ms,message FROM events WHERE id=?", id).Scan(&value.ID, &value.Timestamp, &value.SessionID, &value.CorrelationID, &value.Source, &value.EventType, &value.Status, &duration, &value.Message)
-		if err != nil {
-			return nil, err
-		}
-		if duration.Valid {
-			n := duration.Int64
-			value.DurationMS = &n
-		}
-		return canonicalJSON(value)
+// isTrusted: the snapshot matches the hash of the last SCAN link.
+// Without a SCAN link there is nothing to trust, so only "missing" is fine.
+func isTrusted(before map[string]FileInfo, loadErr error, lastScan *Link) bool {
+	if lastScan == nil {
+		return errors.Is(loadErr, errSnapshotMissing)
 	}
-	if kind != "measurement" {
-		return nil, errors.New("unknown ledger kind")
-	}
-	var value Measurement
-	err := tx.QueryRow("SELECT id,timestamp,session_id,metric,value,unit,source,detail FROM measurements WHERE id=?", id).Scan(&value.ID, &value.Timestamp, &value.SessionID, &value.Metric, &value.Value, &value.Unit, &value.Source, &value.Detail)
-	if err != nil {
-		return nil, err
-	}
-	return canonicalJSON(value)
+	return loadErr == nil && snapshotHash(before) == lastScan.Target
 }
 
-// Task: verify; Input: consistent read transaction; State: reads all ledger/source rows; Effect: intact or FIRST broken sequence; Dependencies: SHA256/canonical contract; Verify: tamper/reorder/delete/source-modification tests.
-func verifyLedger(tx *sql.Tx) (ChainReport, error) {
-	head, err := readHead(tx)
-	if err != nil {
-		return ChainReport{}, err
+type measurements map[string]float64
+
+func measure(finding Finding, chainIntact, snapshotIntact, forgeryDetected bool) measurements {
+	return measurements{
+		goalSelfTest:       stateValue(forgeryDetected),
+		goalChainIntact:    stateValue(chainIntact),
+		goalSnapshotIntact: stateValue(snapshotIntact),
+		goalDuplicates:     float64(finding.DuplicateFiles()),
+		goalEmptyFiles:     float64(len(finding.Empty)),
+		goalChanges:        float64(finding.Changes()),
 	}
-	report := ChainReport{Intact: true, Head: head, Reason: "intakt · lokale Konsistenz; kein externer Wahrheits- oder Urheberschaftsnachweis"}
-	rows, err := tx.Query("SELECT sequence,kind,record_id,entry_json,prev_hash,hash FROM ledger ORDER BY sequence")
-	if err != nil {
-		return report, err
-	}
-	defer rows.Close()
-	previous := chainGenesis
-	expected := int64(1)
-	counts := map[string]int64{"event": 0, "measurement": 0}
-	broken := func(sequence int64, reason string) (ChainReport, error) {
-		report.Intact = false
-		report.FirstBroken = &sequence
-		report.Reason = reason
-		return report, nil
-	}
-	for rows.Next() {
-		var sequence int64
-		var kind, recordID, raw, storedPrevious, storedHash string
-		if err := rows.Scan(&sequence, &kind, &recordID, &raw, &storedPrevious, &storedHash); err != nil {
-			return report, err
-		}
-		if sequence != expected {
-			return broken(expected, "Sequenzlücke oder umsortierter Eintrag.")
-		}
-		if storedPrevious != previous {
-			return broken(sequence, "Vorgänger-Hash stimmt nicht überein.")
-		}
-		var entry ledgerEntry
-		decoder := json.NewDecoder(strings.NewReader(raw))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&entry); err != nil {
-			return broken(sequence, "Ungültiger kanonischer JSON-Eintrag.")
-		}
-		if entry.Sequence != sequence || entry.Kind != kind {
-			return broken(sequence, "Eintragskennung oder Sequenz manipuliert.")
-		}
-		payload, err := sourcePayload(tx, kind, recordID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return broken(sequence, "Zugehöriger Ereignis- oder Messdatensatz fehlt.")
-		}
-		if err != nil {
-			return report, err
-		}
-		expectedBytes, err := canonicalJSON(ledgerEntry{sequence, kind, json.RawMessage(payload)})
-		if err != nil {
-			return report, err
-		}
-		if !bytes.Equal(expectedBytes, []byte(raw)) {
-			return broken(sequence, "Eintrag oder Quelldatensatz weicht vom kanonischen Inhalt ab.")
-		}
-		if chainHash(previous, expectedBytes) != storedHash {
-			return broken(sequence, "SHA256-Ketten-Hash stimmt nicht überein.")
-		}
-		previous = storedHash
-		expected++
-		report.Checked++
-		counts[kind]++
-	}
-	if err := rows.Err(); err != nil {
-		return report, err
-	}
-	if err := rows.Close(); err != nil {
-		return report, err
-	}
-	var events, measurements int64
-	if err := tx.QueryRow("SELECT COUNT(*) FROM events").Scan(&events); err != nil {
-		return report, err
-	}
-	if err := tx.QueryRow("SELECT COUNT(*) FROM measurements").Scan(&measurements); err != nil {
-		return report, err
-	}
-	if events != counts["event"] || measurements != counts["measurement"] {
-		return broken(expected, "Ereignis oder Messung liegt außerhalb der Hash-Kette.")
-	}
-	return report, nil
 }
 
-// Task: check; Input: explicit user action; State: ledger read + append result event; Effect: report of checked PREFIX; Dependencies: verifyLedger; Verify: UI/integration tamper tests.
-func (a *App) VerifyChain() (ChainReport, error) {
-	var report ChainReport
-	err := a.core.transact(func(tx *sql.Tx) error {
-		var err error
-		report, err = verifyLedger(tx)
-		if err != nil {
-			return err
-		}
-		status := statusOK
-		if !report.Intact {
-			status = statusError
-		}
-		correlation, err := a.core.id()
-		if err != nil {
-			return err
-		}
-		if err := a.core.appendEvent(tx, correlation, sourceCore, "chain_verified", status, report.Reason, nil); err != nil {
-			return err
-		}
-		return a.core.recordCounters(tx)
-	})
-	return report, err
+func stateValue(ok bool) float64 {
+	if ok {
+		return intact
+	}
+	return broken
 }
 
-// Task: export; Input: explicit user action; State: ledger + NEW exclusive text file; Effect: externally anchorable verified head; Dependencies: O_EXCL/verifyLedger; Verify: contents/no-overwrite/export-on-broken refusal tests.
-func (a *App) ExportHead() (HeadExport, error) {
-	var result HeadExport
-	err := a.core.transact(func(tx *sql.Tx) error {
-		report, err := verifyLedger(tx)
-		if err != nil {
-			return err
+func reportLines(goal string, finding Finding, breakAt int64) []string {
+	switch goal {
+	case goalChainIntact:
+		return []string{fmt.Sprintf("erstes gebrochenes Glied: #%d", breakAt)}
+	case goalSelfTest:
+		return []string{"eine gefälschte Kopie der Kette wurde nicht erkannt"}
+	case goalSnapshotIntact:
+		return []string{snapshotName + " passt nicht zum Hash des letzten SCAN-Glieds; neuer Snapshot als Basis"}
+	case goalDuplicates:
+		lines := []string{}
+		for _, group := range finding.Duplicates {
+			lines = append(lines, strings.Join(group, "  ==  "))
 		}
-		if !report.Intact {
-			return userError{"Kopf-Export verweigert: Die lokale Kette ist gebrochen. Zuerst Befund sichern."}
+		return lines
+	case goalEmptyFiles:
+		return finding.Empty
+	}
+	return nil
+}
+
+func reportName(goal string, now time.Time) string {
+	for _, system := range systemGoals {
+		if system.Name == goal {
+			return now.Format(reportStamp) + "-" + system.Report + ".txt"
 		}
-		correlation, err := a.core.id()
-		if err != nil {
-			return err
+	}
+	return now.Format(reportStamp) + ".txt"
+}
+
+func writeReport(dir string, status GoalStatus, lines []string, now time.Time) error {
+	if err := os.MkdirAll(dir, dirPerm); err != nil {
+		return err
+	}
+	header := fmt.Sprintf("REAKTION auf %s\nSOLL %s %g · IST %g\n\n", status.Name, status.Direction, status.Target, status.Actual)
+	content := header + strings.Join(lines, "\n") + "\n"
+	return os.WriteFile(filepath.Join(dir, reportName(status.Name, now)), []byte(content), filePerm)
+}
+
+func (k *Kernel) createSystemGoals() {
+	known := knownGoals(k.Chain())
+	for _, goal := range systemGoals {
+		if known[goal.Name] {
+			continue
 		}
-		if err := a.core.appendEvent(tx, correlation, sourceCore, "head_export_prepared", statusOK, "Verifizierter Kopf-Hash für externen Text-Export vorbereitet; kein automatischer Git-Zugriff.", nil); err != nil {
-			return err
-		}
-		if err := a.core.recordCounters(tx); err != nil {
-			return err
-		}
-		head, err := readHead(tx)
-		if err != nil {
-			return err
-		}
-		result.Sequence = head.Sequence
-		result.Hash = head.Hash
+		k.sendOrLog(Signal{Kind: kindGoal, Source: sourceKernel, Target: goal.Name, Value: goal.Target, Unit: goal.Unit, Direction: goal.Direction})
+	}
+}
+
+func (k *Kernel) sendOrLog(s Signal) {
+	if _, err := k.Send(s); err != nil {
+		log.Printf("sensor: %s %s: %v", s.Kind, s.Target, err)
+	}
+}
+
+// cycle runs the control loop once. Without a change and without force (start) no link is written.
+func (k *Kernel) cycle(config SensorConfig, forced bool) error {
+	chain := k.Chain()
+	breakAt := verifyChain(chain)
+	before, loadErr := loadSnapshot(config.DataDir)
+	snapshotIntact := isTrusted(before, loadErr, lastOfKind(chain, kindScan))
+	after, err := scanFolder(config.Root)
+	if err != nil {
+		return fmt.Errorf("scan: %w", err)
+	}
+	if !snapshotIntact {
+		before = after
+	}
+	finding := compareFiles(before, after)
+	if !forced && snapshotIntact && finding.Changes() == 0 {
 		return nil
-	})
-	if err != nil {
-		return HeadExport{}, err
 	}
-	directory := filepath.Join(filepath.Dir(a.core.dataPath), "exports")
-	if err := os.MkdirAll(directory, 0700); err != nil {
-		return HeadExport{}, err
+	now := config.Clock()
+	if err := saveSnapshot(config.DataDir, after, now); err != nil {
+		return fmt.Errorf("snapshot: %w", err)
 	}
-	if err := rejectSymlink(directory); err != nil {
-		return HeadExport{}, err
+	k.sendOrLog(Signal{Kind: kindScan, Source: sourceKernel, Target: snapshotHash(after), Value: float64(finding.Changes()), Unit: truncate(finding.Hotspot, maxUnitRunes)})
+	values := measure(finding, breakAt == 0, snapshotIntact, detectsForgery(chain))
+	for _, goal := range systemGoals {
+		k.sendOrLog(Signal{Kind: kindMeasurement, Source: sourceKernel, Target: goal.Name, Value: values[goal.Name]})
 	}
-	id, err := newID()
-	if err != nil {
-		return HeadExport{}, err
-	}
-	result.Path = filepath.Join(directory, appName+"-head-"+id+".txt")
-	body := fmt.Sprintf("LYKOS-OS HEAD ANCHOR v1\ncanonical_format=%s\nsequence=%d\nhash=%s\nexported_at=%s\nScope: locally consistent prefix; no signature, trusted timestamp, or truth proof. Anchor this file independently outside this database.\n", canonicalFormat, result.Sequence, result.Hash, timestamp(a.core.clock()))
-	file, err := os.OpenFile(result.Path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return HeadExport{}, err
-	}
-	_, writeErr := file.WriteString(body)
-	syncErr := file.Sync()
-	closeErr := file.Close()
-	if err := errors.Join(writeErr, syncErr, closeErr); err != nil {
-		return HeadExport{}, err
-	}
-	return result, nil
+	k.react(config, finding, breakAt, now)
+	return nil
 }
 
-// Integration: add standard-library imports "io" and "sort"; all other imports already exist in Main.go.
-// Integration: execute measurementSchema in initialize before recording the initial counters.
-// Integration: add Snapshot fields History []Measurement `json:"history"`, Targets []Target `json:"targets"`, CodeChanges []CodeChange `json:"code_changes"`.
-// Integration: parent supplies appendLedger(tx, "measurement", id, value), ledger schema, and UPDATE/DELETE guards.
-// Integration: call recordCounters after the action's final event in initialize, confirm, valid/invalid SubmitSignal, rejectAction, and other audited actions, before snapshot/commit.
-// Integration: call recordChecks(tx, checks) only after the real RunChecks loop; call snapshotMeasurements(tx, &s) at the end of snapshot.
-// Integration: do not record in appendEvent itself: multi-event actions must sample their final state once.
-// Display bounds: latest 1000 points PER named metric, 200 code changes; persisted history is never pruned.
-// Maturity is only the integer percentage of configured target criteria currently passing, not intelligence or weighted progress.
-// No maturity measurement exists without targets; unmeasured criteria remain OPEN and contribute no passing credit.
-// Scan boundary: explicit local read-only request; no watcher, network, execution, source writes, or stored file contents.
-// Portable Lstat/Stat checks detect ordinary symlink/replacement races, not hostile concurrent OS namespace changes or Windows reparse-point attacks.
-// WalkDir enumeration and filesystem latency remain OS boundaries; this is not an atomic filesystem snapshot or security scanner.
+// react writes a report and a REAKTION link for every missed system goal.
+// It never deletes or changes a file in the program folder.
+func (k *Kernel) react(config SensorConfig, finding Finding, breakAt int64, now time.Time) {
+	for _, status := range goalStatuses(k.Chain(), now) {
+		missed := isSystemGoal(status.Name) && status.HasActual && status.Fulfilment < fullFulfilment
+		if !missed {
+			continue
+		}
+		lines := reportLines(status.Name, finding, breakAt)
+		if err := writeReport(filepath.Join(config.DataDir, reportDirName), status, lines, now); err != nil {
+			log.Printf("sensor: report %s: %v", status.Name, err)
+		}
+		k.sendOrLog(Signal{Kind: kindReaction, Source: sourceKernel, Target: status.Name, Value: status.Actual})
+	}
+}
+
+// startSensor creates the system goals, runs one forced cycle and then checks on every tick.
+// The returned function stops the sensor and waits until it is done.
+func startSensor(k *Kernel, config SensorConfig) func() {
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		k.createSystemGoals()
+		k.runCycle(config, true)
+		ticker := time.NewTicker(config.Interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				k.runCycle(config, false)
+			}
+		}
+	}()
+	return func() {
+		close(stop)
+		<-done
+	}
+}
+
+func (k *Kernel) runCycle(config SensorConfig, forced bool) {
+	if err := k.cycle(config, forced); err != nil {
+		log.Printf("sensor: %v", err)
+	}
+}
+
+// =============================================================================
+// 6. GOAL SENTENCES
+//
+//	Task:         understand
+//	Input:        one German sentence, e.g. "Ich will jeden Tag 10 Liegestütze schaffen"
+//	State:        none (pure)
+//	Effect:       GoalDraft with name, target, unit, direction and period, or errNoNumber
+//	Dependencies: none
+//	Check:        TestParseGoalSentence covers day, week, total, at-most and verbs
+// =============================================================================
 
 const (
-	measurementHistoryLimit = 1000
-	measurementChangeLimit  = 200
-	measurementTargetLimit  = int64(1_000_000_000_000)
-	measurementScanFiles    = 2000
-	measurementScanEntries  = 10000
-	measurementScanBytes    = int64(32 << 20)
-	measurementFileBytes    = int64(2 << 20)
+	defaultUnit        = "mal"
+	defaultGoalName    = "Ziel"
+	maxShortUnitRunes  = 3
+	wordTrimCharacters = ".,!?;:\"'()"
 )
 
-const measurementSchema = `
-CREATE TABLE IF NOT EXISTS measurements(
- sequence INTEGER PRIMARY KEY AUTOINCREMENT,
- id TEXT NOT NULL UNIQUE,
- timestamp TEXT NOT NULL,
- session_id TEXT NOT NULL REFERENCES sessions(session_id),
- metric TEXT NOT NULL,
- value INTEGER NOT NULL,
- unit TEXT NOT NULL,
- source TEXT NOT NULL,
- detail TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS measurements_metric_sequence ON measurements(metric,sequence);
-CREATE INDEX IF NOT EXISTS measurements_metric_source_sequence ON measurements(metric,source,sequence);
-CREATE INDEX IF NOT EXISTS measurements_session_sequence ON measurements(session_id,sequence);
-`
+var (
+	errNoNumber    = errors.New("no_number")
+	dayPhrases     = []string{"jeden tag", "täglich", "pro tag", "am tag", "jeden morgen", "jeden abend", "jede nacht"}
+	weekPhrases    = []string{"woche", "wöchentlich"}
+	atMostPhrases  = []string{"höchstens", "maximal", "max.", "nicht mehr als", "weniger als"}
+	periodNouns    = []string{"Tag", "Tage", "Woche", "Wochen", "Monat"}
+	genericVerbs   = []string{"schaffen", "machen", "erreichen", "haben", "wollen", "werden"}
+	wordsLikeVerbs = []string{"jeden", "einen", "keinen", "den", "morgen", "wochen"}
+	verbEndings    = []string{"en", "ern", "eln"}
+)
 
-type Measurement struct {
-	ID        string `json:"id"`
-	Timestamp string `json:"timestamp"`
-	SessionID string `json:"session_id"`
-	Metric    string `json:"metric"`
-	Value     int64  `json:"value"`
-	Unit      string `json:"unit"`
-	Source    string `json:"source"`
-	Detail    string `json:"detail"`
+type GoalDraft struct {
+	Name      string  `json:"name"`
+	Target    float64 `json:"target"`
+	Unit      string  `json:"unit"`
+	Direction string  `json:"direction"`
+	Period    string  `json:"period"`
 }
 
-type TargetInput struct {
-	Metric   string `json:"metric"`
-	Target   int64  `json:"target"`
-	Operator string `json:"operator"`
-}
-
-type Target struct {
-	Metric     string  `json:"metric"`
-	Target     int64   `json:"target"`
-	Operator   string  `json:"operator"`
-	Actual     *int64  `json:"actual"`
-	Status     string  `json:"status"`
-	MeasuredAt *string `json:"measured_at"`
-}
-
-type CodeInput struct {
-	Root string `json:"root"`
-}
-
-type CodeChange struct {
-	Root       string `json:"root"`
-	Path       string `json:"path"`
-	Change     string `json:"change"`
-	BeforeHash string `json:"before_hash"`
-	AfterHash  string `json:"after_hash"`
-	Timestamp  string `json:"timestamp"`
-}
-
-type measurementFile struct {
-	Path string `json:"path"`
-	Hash string `json:"hash"`
-	Size int64  `json:"size"`
-}
-
-type sequencedMeasurement struct {
-	Sequence int64
-	Point    Measurement
-}
-
-// Task: append; Input: transaction/measurement fields; State: measurements and ledger; Effect: atomic ordered row and chained payload; Dependencies: injected ID/clock and appendLedger; Verify: rollback and exact field-order tests.
-func (c *core) appendMeasurement(tx *sql.Tx, metric string, value int64, unit, source, detail string) error {
-	id, err := c.id()
-	if err != nil {
-		return err
+func parseGoalSentence(sentence string) (GoalDraft, error) {
+	words := strings.Fields(sentence)
+	position, target, found := findNumber(words)
+	if !found {
+		return GoalDraft{}, errNoNumber
 	}
-	point := Measurement{ID: id, Timestamp: timestamp(c.clock()), SessionID: c.sessionID, Metric: metric, Value: value, Unit: unit, Source: source, Detail: detail}
-	if _, err := tx.Exec("INSERT INTO measurements(id,timestamp,session_id,metric,value,unit,source,detail) VALUES(?,?,?,?,?,?,?,?)", point.ID, point.Timestamp, point.SessionID, point.Metric, point.Value, point.Unit, point.Source, point.Detail); err != nil {
-		return err
-	}
-	return c.appendLedger(tx, "measurement", point.ID, point)
+	unit, rest := takeUnit(words[position+1:])
+	lower := strings.ToLower(sentence)
+	return GoalDraft{
+		Name: goalName(unit, findVerb(rest)), Target: target, Unit: truncate(unitOrDefault(unit), maxUnitRunes),
+		Direction: directionOf(lower), Period: periodOf(lower),
+	}, nil
 }
 
-// Task: allowlist; Input: proposed target metric; State: none; Effect: explicit measurable criterion boolean; Dependencies: none; Verify: reject maturity and unknown names.
-func measurementTargetMetric(metric string) bool {
-	switch metric {
-	case "app_starts", "signals_in", "signals_ok", "signals_error", "errors", "checks_passed", "files_scanned", "code_changes":
-		return true
-	default:
-		return false
-	}
+func cleanWord(word string) string {
+	return strings.Trim(word, wordTrimCharacters)
 }
 
-// Task: configure; Input: typed target; State: append-only target revision/audit; Effect: confirmed Soll without fabricated Ist; Dependencies: confirm/rejectAction; Verify: operator, bounds, OPEN/PASS/FAIL, revision tests.
-func (a *App) SetTarget(input TargetInput) (Snapshot, error) {
-	if !measurementTargetMetric(input.Metric) || (input.Operator != "gte" && input.Operator != "lte") || input.Target < 0 || input.Target > measurementTargetLimit {
-		return Snapshot{}, a.core.rejectAction("target_rejected", "Sollwert abgewiesen: erlaubte Messgröße, Vergleich gte/lte und Ganzzahl von 0 bis 1000000000000 erforderlich.")
-	}
-	return a.core.confirm("target_set", "Messbarer Sollwert gespeichert: "+input.Metric+" ("+input.Operator+").", func(tx *sql.Tx) error {
-		return a.core.appendMeasurement(tx, "target."+input.Metric, input.Target, "threshold", "application", input.Operator)
-	})
-}
-
-// Task: sample; Input: completed core action transaction; State: real session/event counters; Effect: explicit counter samples and optional target maturity; Dependencies: SQLite and appendMeasurement; Verify: repeated equal values, invalid signals, all ERROR events, no fabricated checks/scan tests.
-func (c *core) recordCounters(tx *sql.Tx) error {
-	var starts, received, processed, rejected, failures int64
-	if err := tx.QueryRow("SELECT COUNT(*) FROM sessions").Scan(&starts); err != nil {
-		return err
-	}
-	if err := tx.QueryRow(`SELECT
- COALESCE(SUM(event_type='signal_received'),0),
- COALESCE(SUM(event_type='signal_processed' AND status='OK'),0),
- COALESCE(SUM(event_type='signal_validation' AND status='ERROR'),0),
- COALESCE(SUM(status='ERROR'),0) FROM events`).Scan(&received, &processed, &rejected, &failures); err != nil {
-		return err
-	}
-	for _, item := range []struct {
-		metric string
-		value  int64
-	}{{"app_starts", starts}, {"signals_in", received}, {"signals_ok", processed}, {"signals_error", rejected}, {"errors", failures}} {
-		if err := c.appendMeasurement(tx, item.metric, item.value, "count", "sqlite", ""); err != nil {
-			return err
-		}
-	}
-	targets, err := readMeasurementTargets(tx)
-	if err != nil {
-		return err
-	}
-	if len(targets) == 0 {
-		return nil
-	}
-	var passed int64
-	for _, target := range targets {
-		if target.Status == "PASS" {
-			passed++
-		}
-		if target.Actual == nil {
+func findNumber(words []string) (int, float64, bool) {
+	for position, word := range words {
+		cleaned := cleanWord(word)
+		if cleaned == "" || !unicode.IsDigit([]rune(cleaned)[0]) {
 			continue
 		}
-		gap := target.Target - *target.Actual
-		if target.Operator == "lte" {
-			gap = *target.Actual - target.Target
-		}
-		detail, err := json.Marshal(struct {
-			Operator   string `json:"operator"`
-			MeasuredAt string `json:"measured_at"`
-			Target     int64  `json:"target"`
-			Actual     int64  `json:"actual"`
-		}{target.Operator, *target.MeasuredAt, target.Target, *target.Actual})
-		if err != nil {
-			return err
-		}
-		if err := c.appendMeasurement(tx, "goal_target."+target.Metric, target.Target, "threshold", "application", string(detail)); err != nil {
-			return err
-		}
-		if err := c.appendMeasurement(tx, "goal_gap."+target.Metric, gap, "delta", "application", string(detail)); err != nil {
-			return err
+		value, err := strconv.ParseFloat(strings.Replace(cleaned, ",", ".", 1), 64)
+		if err == nil {
+			return position, value, true
 		}
 	}
-	return c.appendMeasurement(tx, "maturity", passed*100/int64(len(targets)), "percent", "application", "Configured target criteria passing; unmeasured criteria are not passing.")
+	return 0, 0, false
 }
 
-// Task: sample; Input: checks from a just-executed RunChecks; State: append-only measurements; Effect: count of actual OK checks, never a pre-run zero; Dependencies: appendMeasurement; Verify: no pre-run point and exact OK count.
-func (c *core) recordChecks(tx *sql.Tx, checks []Check) error {
-	var passed int64
-	for _, check := range checks {
-		if check.Status == statusOK {
-			passed++
+// takeUnit reads the words right after the number: nouns (capitalized) or one short
+// abbreviation like "km" or "min" at the start.
+func takeUnit(words []string) (string, []string) {
+	unit := []string{}
+	for position, word := range words {
+		cleaned := cleanWord(word)
+		if !isUnitWord(cleaned, position == 0) {
+			return strings.Join(unit, " "), words[position:]
 		}
+		unit = append(unit, cleaned)
 	}
-	return c.appendMeasurement(tx, "checks_passed", passed, "count", "application", "OK results from the completed RunChecks execution.")
+	return strings.Join(unit, " "), nil
 }
 
-// Task: evaluate; Input: current transaction; State: reads latest target revision and actual per metric; Effect: only configured targets with nullable actual/time and explicit comparison; Dependencies: SQLite; Verify: missing actual OPEN, gte/lte equality, zero and revision order.
-func readMeasurementTargets(tx *sql.Tx) ([]Target, error) {
-	rows, err := tx.Query(`SELECT m.metric,m.value,m.detail FROM measurements m
- JOIN (SELECT metric,MAX(sequence) AS latest FROM measurements WHERE metric LIKE 'target.%' GROUP BY metric) last
- ON m.sequence=last.latest ORDER BY m.metric`)
-	if err != nil {
-		return nil, err
-	}
-	targets := make([]Target, 0)
-	for rows.Next() {
-		var name, operator string
-		var value int64
-		if err := rows.Scan(&name, &value, &operator); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		metric := strings.TrimPrefix(name, "target.")
-		if !measurementTargetMetric(metric) || (operator != "gte" && operator != "lte") || value < 0 || value > measurementTargetLimit {
-			rows.Close()
-			return nil, errors.New("stored target violates measurement contract")
-		}
-		targets = append(targets, Target{Metric: metric, Target: value, Operator: operator, Status: "OPEN"})
-	}
-	rowErr := rows.Err()
-	closeErr := rows.Close()
-	if rowErr != nil {
-		return nil, rowErr
-	}
-	if closeErr != nil {
-		return nil, closeErr
-	}
-	for i := range targets {
-		var actual int64
-		var measuredAt string
-		err := tx.QueryRow("SELECT value,timestamp FROM measurements WHERE metric=? ORDER BY sequence DESC LIMIT 1", targets[i].Metric).Scan(&actual, &measuredAt)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		targets[i].Actual = &actual
-		targets[i].MeasuredAt = &measuredAt
-		targets[i].Status = "FAIL"
-		if (targets[i].Operator == "gte" && actual >= targets[i].Target) || (targets[i].Operator == "lte" && actual <= targets[i].Target) {
-			targets[i].Status = "PASS"
-		}
-	}
-	return targets, nil
-}
-
-// Task: display; Input: transaction/snapshot; State: reads persisted samples; Effect: chronological per-metric bounded history and last code-change window; Dependencies: SQLite/sort/JSON; Verify: per-metric 1000 limit, sequence ordering, empty arrays and timestamp restoration.
-func (c *core) snapshotMeasurements(tx *sql.Tx, snapshot *Snapshot) error {
-	history := make([]sequencedMeasurement, 0)
-	metrics := []string{"app_starts", "signals_in", "signals_ok", "signals_error", "errors", "checks_passed", "files_scanned", "code_changes", "maturity"}
-	for _, metric := range []string{"app_starts", "signals_in", "signals_ok", "signals_error", "errors", "checks_passed", "files_scanned", "code_changes"} {
-		metrics = append(metrics, "target."+metric, "goal_target."+metric, "goal_gap."+metric)
-	}
-	for _, metric := range metrics {
-		rows, err := tx.Query("SELECT sequence,id,timestamp,session_id,metric,value,unit,source,detail FROM measurements WHERE metric=? ORDER BY sequence DESC LIMIT ?", metric, measurementHistoryLimit)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			var item sequencedMeasurement
-			m := &item.Point
-			if err := rows.Scan(&item.Sequence, &m.ID, &m.Timestamp, &m.SessionID, &m.Metric, &m.Value, &m.Unit, &m.Source, &m.Detail); err != nil {
-				rows.Close()
-				return err
-			}
-			history = append(history, item)
-		}
-		rowErr := rows.Err()
-		closeErr := rows.Close()
-		if rowErr != nil {
-			return rowErr
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-	}
-	sort.Slice(history, func(i, j int) bool { return history[i].Sequence < history[j].Sequence })
-	snapshot.History = make([]Measurement, 0, len(history))
-	for _, item := range history {
-		snapshot.History = append(snapshot.History, item.Point)
-	}
-	var err error
-	snapshot.Targets, err = readMeasurementTargets(tx)
-	if err != nil {
-		return err
-	}
-	rows, err := tx.Query(`SELECT timestamp,detail FROM
- (SELECT sequence,timestamp,detail FROM measurements WHERE metric='code_change' ORDER BY sequence DESC LIMIT ?)
- ORDER BY sequence ASC`, measurementChangeLimit)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	snapshot.CodeChanges = make([]CodeChange, 0)
-	for rows.Next() {
-		var stamp, detail string
-		if err := rows.Scan(&stamp, &detail); err != nil {
-			return err
-		}
-		var change CodeChange
-		if err := json.Unmarshal([]byte(detail), &change); err != nil {
-			return err
-		}
-		change.Timestamp = stamp
-		snapshot.CodeChanges = append(snapshot.CodeChanges, change)
-	}
-	return rows.Err()
-}
-
-// Task: contain; Input: absolute base/candidate paths; State: none; Effect: directory containment boolean; Dependencies: filepath; Verify: equal path, sibling prefix, descendant and parent cases.
-func measurementPathWithin(base, candidate string) bool {
-	relative, err := filepath.Rel(base, candidate)
-	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) && !filepath.IsAbs(relative)
-}
-
-// Task: reject; Input: absolute path; State: reads every ancestor with Lstat; Effect: reject root or ancestor symlinks; Dependencies: OS filesystem; Verify: leaf/ancestor symlink tests; hostile namespace changes remain OS boundary.
-func measurementNoSymlinks(path string) error {
-	for current := filepath.Clean(path); ; current = filepath.Dir(current) {
-		info, err := os.Lstat(current)
-		if err != nil {
-			return err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return errors.New("scan symlink refused")
-		}
-		if filepath.Dir(current) == current {
-			return nil
-		}
-	}
-}
-
-// Task: allowlist; Input: filename; State: none; Effect: eligible source/config/document file boolean; Dependencies: filepath/strings; Verify: extensions, go.mod/go.sum, database/WAL exclusions.
-func measurementSourceFile(name string) bool {
-	name = strings.ToLower(name)
-	if strings.HasSuffix(name, ".db") || strings.HasSuffix(name, ".sqlite") || strings.HasSuffix(name, ".sqlite3") || strings.HasSuffix(name, "-wal") || strings.HasSuffix(name, "-shm") || strings.Contains(name, ".sqlite.") {
+func isUnitWord(word string, isFirst bool) bool {
+	if word == "" || slices.Contains(periodNouns, word) {
 		return false
 	}
-	if name == "go.mod" || name == "go.sum" {
-		return true
+	isNoun := unicode.IsUpper([]rune(word)[0])
+	isAbbreviation := isFirst && utf8.RuneCountInString(word) <= maxShortUnitRunes
+	return isNoun || isAbbreviation
+}
+
+// findVerb returns the last verb-like word; German puts the verb at the end.
+func findVerb(words []string) string {
+	verb := ""
+	for _, word := range words {
+		cleaned := cleanWord(word)
+		if isVerb(cleaned) {
+			verb = cleaned
+		}
 	}
-	switch filepath.Ext(name) {
-	case ".go", ".c", ".h", ".html", ".css", ".js", ".json", ".md", ".ps1", ".txt":
-		return true
-	default:
+	return verb
+}
+
+func isVerb(word string) bool {
+	if word == "" || unicode.IsUpper([]rune(word)[0]) || slices.Contains(wordsLikeVerbs, word) || slices.Contains(genericVerbs, word) {
 		return false
 	}
+	for _, ending := range verbEndings {
+		if strings.HasSuffix(word, ending) && utf8.RuneCountInString(word) > maxShortUnitRunes {
+			return true
+		}
+	}
+	return false
 }
 
-// Task: hash; Input: regular-file path; State: reads bounded raw bytes only; Effect: SHA256/size or rejection on size/mtime/identity changes; Dependencies: io/os/SHA256; Verify: exact bytes including CRLF, oversized files and replacement tests.
-func measurementHashFile(path string) (string, int64, error) {
-	before, err := os.Lstat(path)
-	if err != nil {
-		return "", 0, err
+func goalName(unit, verb string) string {
+	parts := []string{}
+	if unit != "" && unit != defaultUnit {
+		parts = append(parts, unit)
 	}
-	if !before.Mode().IsRegular() || before.Size() > measurementFileBytes {
-		return "", 0, errors.New("scan file type or size refused")
+	if verb != "" {
+		parts = append(parts, verb)
 	}
-	file, err := os.Open(path)
-	if err != nil {
-		return "", 0, err
+	if len(parts) == 0 {
+		return defaultGoalName
 	}
-	defer file.Close()
-	opened, err := file.Stat()
-	if err != nil {
-		return "", 0, err
-	}
-	if !opened.Mode().IsRegular() || !os.SameFile(before, opened) || opened.Size() != before.Size() || !opened.ModTime().Equal(before.ModTime()) {
-		return "", 0, errors.New("scan file changed before reading")
-	}
-	hash := sha256.New()
-	count, err := io.Copy(hash, io.LimitReader(file, measurementFileBytes+1))
-	if err != nil {
-		return "", 0, err
-	}
-	after, err := file.Stat()
-	if err != nil {
-		return "", 0, err
-	}
-	leaf, err := os.Lstat(path)
-	if err != nil {
-		return "", 0, err
-	}
-	if count > measurementFileBytes || count != opened.Size() || !os.SameFile(opened, after) || !os.SameFile(after, leaf) || !leaf.Mode().IsRegular() || after.Size() != opened.Size() || leaf.Size() != after.Size() || !after.ModTime().Equal(opened.ModTime()) || !leaf.ModTime().Equal(after.ModTime()) {
-		return "", 0, errors.New("scan file changed while reading")
-	}
-	if err := file.Close(); err != nil {
-		return "", 0, err
-	}
-	return hex.EncodeToString(hash.Sum(nil)), count, nil
+	return truncate(strings.Join(parts, " "), maxNameRunes)
 }
 
-// Task: scan; Input: explicit absolute root and private database path; State: bounded read-only filesystem walk; Effect: sorted manifest without source contents or partial persistence; Dependencies: WalkDir/bounded hashing; Verify: skipped dirs, symlinks, resource limits and data-root overlap.
-func measurementReadCode(root, databasePath string) (string, []measurementFile, error) {
-	if root == "" || !filepath.IsAbs(root) {
-		return "", nil, errors.New("scan root must be absolute")
+func unitOrDefault(unit string) string {
+	if unit == "" {
+		return defaultUnit
 	}
-	root = filepath.Clean(root)
-	if err := measurementNoSymlinks(root); err != nil {
-		return "", nil, err
-	}
-	canonical, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return "", nil, err
-	}
-	root = filepath.Clean(canonical)
-	dataDirectory, err := filepath.Abs(filepath.Dir(databasePath))
-	if err != nil {
-		return "", nil, err
-	}
-	dataDirectory, err = filepath.EvalSymlinks(dataDirectory)
-	if err != nil {
-		return "", nil, err
-	}
-	if measurementPathWithin(root, dataDirectory) || measurementPathWithin(dataDirectory, root) {
-		return "", nil, errors.New("scan root overlaps private application data")
-	}
-	initial, err := os.Lstat(root)
-	if err != nil {
-		return "", nil, err
-	}
-	if !initial.IsDir() || initial.Mode()&os.ModeSymlink != 0 {
-		return "", nil, errors.New("scan root must be a real directory")
-	}
-	manifest := make([]measurementFile, 0)
-	var total int64
-	entries := 0
-	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		entries++
-		if entries > measurementScanEntries {
-			return errors.New("scan entry limit exceeded")
-		}
-		if entry.Type()&os.ModeSymlink != 0 {
-			return errors.New("scan symlink entry refused")
-		}
-		if entry.IsDir() {
-			if path != root {
-				switch strings.ToLower(entry.Name()) {
-				case ".git", "node_modules", "build", "dist", ".idea", ".vscode", "data":
-					return filepath.SkipDir
-				}
-			}
-			return nil
-		}
-		if !entry.Type().IsRegular() {
-			return errors.New("scan special file refused")
-		}
-		if !measurementSourceFile(entry.Name()) {
-			return nil
-		}
-		if len(manifest) >= measurementScanFiles {
-			return errors.New("scan file limit exceeded")
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		if info.Size() > measurementFileBytes || info.Size() > measurementScanBytes-total {
-			return errors.New("scan byte limit exceeded")
-		}
-		digest, count, err := measurementHashFile(path)
-		if err != nil {
-			return err
-		}
-		total += count
-		if total > measurementScanBytes {
-			return errors.New("scan byte limit exceeded")
-		}
-		relative, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		manifest = append(manifest, measurementFile{Path: filepath.ToSlash(relative), Hash: digest, Size: count})
-		return nil
-	})
-	if err != nil {
-		return "", nil, err
-	}
-	if err := measurementNoSymlinks(root); err != nil {
-		return "", nil, err
-	}
-	final, err := os.Lstat(root)
-	if err != nil {
-		return "", nil, err
-	}
-	if !final.IsDir() || !os.SameFile(initial, final) || !initial.ModTime().Equal(final.ModTime()) {
-		return "", nil, errors.New("scan root changed during traversal")
-	}
-	sort.Slice(manifest, func(i, j int) bool { return manifest[i].Path < manifest[j].Path })
-	return root, manifest, nil
+	return unit
 }
 
-// Task: append; Input: one file change; State: measurement/ledger; Effect: value zero for BASELINE and one for real change with audit timestamp restored on display; Dependencies: JSON/appendMeasurement; Verify: baseline excluded from global cumulative count.
-func (c *core) appendCodeChange(tx *sql.Tx, change CodeChange) error {
-	change.Timestamp = ""
-	detail, err := json.Marshal(change)
-	if err != nil {
-		return err
+func containsAny(text string, phrases []string) bool {
+	for _, phrase := range phrases {
+		if strings.Contains(text, phrase) {
+			return true
+		}
 	}
-	value := int64(1)
-	if change.Change == "BASELINE" {
-		value = 0
-	}
-	return c.appendMeasurement(tx, "code_change", value, "change", "code-scan", string(detail))
+	return false
 }
 
-// Task: compare; Input: complete manifest and canonical root; State: prior same-root manifest and chained changes; Effect: atomic baseline/diff, manifest, scanned count and global cumulative real changes; Dependencies: SQLite/JSON/sort; Verify: baseline, unchanged, added/changed/deleted, multiple roots, rollback and reopen.
-func (c *core) recordCodeManifest(tx *sql.Tx, root string, current []measurementFile) error {
-	var previousJSON string
-	err := tx.QueryRow("SELECT detail FROM measurements WHERE metric='scan_manifest' AND source=? ORDER BY sequence DESC LIMIT 1", root).Scan(&previousJSON)
-	baseline := errors.Is(err, sql.ErrNoRows)
-	if err != nil && !baseline {
-		return err
+func directionOf(lower string) string {
+	if containsAny(lower, atMostPhrases) {
+		return directionMax
 	}
-	previous := make([]measurementFile, 0)
-	if !baseline {
-		if err := json.Unmarshal([]byte(previousJSON), &previous); err != nil {
-			return err
-		}
-	}
-	before := make(map[string]measurementFile, len(previous))
-	after := make(map[string]measurementFile, len(current))
-	paths := make([]string, 0, len(previous)+len(current))
-	for _, item := range previous {
-		before[item.Path] = item
-		paths = append(paths, item.Path)
-	}
-	for _, item := range current {
-		after[item.Path] = item
-		if _, found := before[item.Path]; !found {
-			paths = append(paths, item.Path)
-		}
-	}
-	sort.Strings(paths)
-	for _, path := range paths {
-		old, hadOld := before[path]
-		now, hasNow := after[path]
-		change := CodeChange{Root: root, Path: path, BeforeHash: old.Hash, AfterHash: now.Hash}
-		switch {
-		case baseline:
-			change.Change = "BASELINE"
-		case !hadOld && hasNow:
-			change.Change = "ADDED"
-		case hadOld && !hasNow:
-			change.Change = "DELETED"
-		case old.Hash != now.Hash:
-			change.Change = "CHANGED"
-		default:
-			continue
-		}
-		if err := c.appendCodeChange(tx, change); err != nil {
-			return err
-		}
-	}
-	manifestJSON, err := json.Marshal(current)
-	if err != nil {
-		return err
-	}
-	if err := c.appendMeasurement(tx, "scan_manifest", int64(len(current)), "files", root, string(manifestJSON)); err != nil {
-		return err
-	}
-	if err := c.appendMeasurement(tx, "files_scanned", int64(len(current)), "files", root, "Last completed explicit scan; raw-byte SHA256; no file contents stored."); err != nil {
-		return err
-	}
-	var cumulative int64
-	if err := tx.QueryRow("SELECT COALESCE(SUM(value),0) FROM measurements WHERE metric='code_change'").Scan(&cumulative); err != nil {
-		return err
-	}
-	return c.appendMeasurement(tx, "code_changes", cumulative, "count", "code-scan", "Global cumulative ADDED/CHANGED/DELETED records across opted-in roots; BASELINE excluded.")
+	return directionMin
 }
 
-// Task: opt-in scan; Input: explicit absolute local root; State: filesystem read outside lock, then one confirmed transaction; Effect: complete chained baseline/diff or safe rejection without partial baseline; Dependencies: bounded scanner/confirm/rejectAction; Verify: no automatic scan, safe failures, unchanged files and atomic rollback.
-func (a *App) MeasureCode(input CodeInput) (Snapshot, error) {
-	root, manifest, err := measurementReadCode(input.Root, a.core.dataPath)
-	if err != nil {
-		log.Printf("Code scan refused; no scan measurements persisted (%T).", err)
-		return Snapshot{}, a.core.rejectAction("code_scan_rejected", "Code-Messung abgewiesen: absoluten Projektordner, Dateigrenzen und symbolische Verknüpfungen prüfen; App-Daten sind ausgeschlossen. Keine Teil-Baseline gespeichert.")
+func periodOf(lower string) string {
+	if containsAny(lower, dayPhrases) {
+		return periodDay
 	}
-	return a.core.confirm("code_scan_completed", "Freigegebene Code-Messung abgeschlossen; nur relative Pfade, Größen und SHA256-Hashes gespeichert.", func(tx *sql.Tx) error {
-		return a.core.recordCodeManifest(tx, root, manifest)
-	})
+	if containsAny(lower, weekPhrases) {
+		return periodWeek
+	}
+	return periodTotal
 }
-

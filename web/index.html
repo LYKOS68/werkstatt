@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="blue">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LYKOS-OS</title>
+<link rel="icon" href="wolf.ico">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="rain" aria-hidden="true"></canvas>
+<div class="scanlines" aria-hidden="true"></div>
+<nav class="navbar">
+  <div class="brand">
+    <svg id="wolf" class="wolf" viewBox="0 0 13 13" shape-rendering="crispEdges" role="img" aria-label="Pixel-Wolf"></svg>
+    <span class="visually-hidden">LYKOS-OS</span>
+    <svg id="title" class="title" shape-rendering="crispEdges" aria-hidden="true"></svg>
+  </div>
+  <div class="tabs" role="tablist">
+    <button class="tab" type="button" role="tab" data-area="cockpit">COCKPIT</button>
+    <button class="tab" type="button" role="tab" data-area="raplab">RAP-LAB</button>
+  </div>
+  <button id="theme" class="theme" type="button" aria-label="Farbe wechseln" title="Farbe wechseln">◐</button>
+</nav>
+
+<div id="alerts" class="alerts" role="alert" hidden></div>
+
+<main id="area-cockpit" class="area cockpit" hidden>
+  <section class="panel" data-panel="new-goal">
+    <h2><button class="panel-toggle" type="button">NEUES ZIEL</button></h2>
+    <div class="panel-body">
+      <form id="goal-form" class="sentence">
+        <label for="goal-sentence">Was willst du schaffen? Zum Beispiel: Ich will jeden Tag 10 Liegestütze schaffen</label>
+        <div class="sentence-row">
+          <input id="goal-sentence" name="sentence" maxlength="200" autocomplete="off" required>
+          <button type="submit">ZIEL ANLEGEN</button>
+        </div>
+        <p class="understood" id="goal-preview" hidden></p>
+      </form>
+    </div>
+  </section>
+
+  <section class="panel" data-panel="goals" id="panel-goals" hidden>
+    <h2><button class="panel-toggle" type="button">DEINE ZIELE</button></h2>
+    <div class="panel-body">
+      <div class="cards" id="goals"></div>
+    </div>
+  </section>
+
+  <section class="panel" data-panel="story" id="panel-story" hidden>
+    <h2><button class="panel-toggle" type="button">VERLAUF</button></h2>
+    <div class="panel-body">
+      <ol class="story" id="story"></ol>
+    </div>
+  </section>
+
+  <section class="panel technical" data-panel="technical" data-collapsed-default="true">
+    <h2><button class="panel-toggle" type="button">TECHNIK <span class="summary" id="technical-summary"></span></button></h2>
+    <div class="panel-body technical-body">
+      <div>
+        <h3>SYSTEMPRÜFUNGEN</h3>
+        <table class="table">
+          <thead><tr><th>PRÜFUNG</th><th>SOLL</th><th>IST</th><th>ERFÜLLT</th></tr></thead>
+          <tbody id="system-goals"></tbody>
+        </table>
+        <h3 id="reactions-title" hidden>REAKTIONEN</h3>
+        <ol class="list" id="reactions" hidden></ol>
+      </div>
+      <div>
+        <h3>ZÄHLER</h3>
+        <dl class="values">
+          <dt>APP-STARTS</dt><dd id="count-starts"></dd>
+          <dt>ZIELE</dt><dd id="count-goals"></dd>
+          <dt>MESSUNGEN</dt><dd id="count-measurements"></dd>
+          <dt>ABGELEHNT</dt><dd id="count-rejected"></dd>
+          <dt>SCANS</dt><dd id="count-scans"></dd>
+          <dt>REAKTIONEN</dt><dd id="count-reactions"></dd>
+          <dt>TEXTE</dt><dd id="count-texts"></dd>
+        </dl>
+        <dl class="values" id="scan-values" hidden>
+          <dt>LETZTER SCAN</dt><dd id="scan-time"></dd>
+          <dt>ÄNDERUNGEN</dt><dd id="scan-changes"></dd>
+          <dt>HOTSPOT</dt><dd id="scan-hotspot"></dd>
+        </dl>
+        <h3>AKTIVITÄT · 14 TAGE</h3>
+        <canvas id="activity" class="chart"></canvas>
+        <p class="identity" id="identity"></p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<main id="area-raplab" class="area grid lab" hidden>
+  <section class="panel" data-panel="texts" id="panel-texts" hidden>
+    <h2><button class="panel-toggle" type="button">TEXTE</button></h2>
+    <div class="panel-body">
+      <ol class="list texts" id="texts"></ol>
+    </div>
+  </section>
+  <section class="panel wide" data-panel="editor">
+    <h2><button class="panel-toggle" type="button">EDITOR</button></h2>
+    <div class="panel-body">
+      <form id="text-form" class="form">
+        <label>TITEL<input name="title" maxlength="60" required></label>
+        <label>TEXT<textarea name="content" rows="18" required></textarea></label>
+        <p class="hint" id="text-lines"></p>
+        <div class="buttons">
+          <button type="submit">FASSUNG SPEICHERN</button>
+          <button type="button" id="text-new">NEUER TEXT</button>
+        </div>
+      </form>
+      <p class="message" id="text-message" hidden></p>
+    </div>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
