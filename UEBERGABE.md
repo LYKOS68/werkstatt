@@ -13,7 +13,7 @@ Das Skript holt SQLite (`modernc.org/sqlite`, reines Go) und das Fenster (`go-we
 ## Code-Regeln
 
 - Code komplett Englisch (Namen, Kommentare, Logs). Texte auf dem Bildschirm und in Berichten Deutsch.
-- Eine `Main.go`, gefüllt, bis ein Teil wirklich eine eigene Datei braucht. Einzige Ausnahme bisher: `window.go`.
+- Eine `main.go` = einziger Ausführungspfad (Fenster eingeschlossen). Neue Datei nur, wenn ein Teil sie wirklich braucht.
 - Früh zurückkehren statt verschachteln. Keine nackten Zahlen oder Texte in der Logik, sondern Konstanten oben.
 - Eine Funktion macht genau eine Sache; Auswertung ist rein (gleiche Eingabe, gleiches Ergebnis).
 - Kommentare nur, wo der Code das Warum nicht selbst sagt.
@@ -23,14 +23,16 @@ Das Skript holt SQLite (`modernc.org/sqlite`, reines Go) und das Fenster (`go-we
 
 ```
 LYKOS-OS/
-  Main.go        1. Start und Ports   2. Kernel   3. Store   4. Evaluation   5. Sensor
-  Main_test.go   Tests für Gate-Regeln, Fälschung, Texte, Speicher, Umstellung, Regelkreis
-  window.go      Programmfenster (WebView2), Wolf-Icon, dunkle Titelleiste; nur Windows-Technik
+  main.go        0. Cockpit (Systemgrenze)  1. Start und Ports  2. Kernel  3. Store
+                 4. Evaluation  5. Sensor  6. Zielsätze  7. Fenster (WebView2, Wolf-Icon)
+  main_test.go   Tests für Systemgrenze, Tür, Bildschirm-Parität, Gate, Fälschung, Texte, Speicher, Regelkreis
   web/           Oberfläche (HTML, CSS, JS, wolf.ico), in die exe eingebettet
   data/          lykos.db, kernel.log, snapshot.json, berichte/, webview/
 ```
 
 ## Feste Regeln
+
+0. COCKPIT ist die oberste Systemgrenze: genau ein Bereich ohne Eltern (COCKPIT), jeder andere hängt direkt darunter. Jede Route gehört zu einem Bereich. Die Tür lässt nur Host `127.0.0.1:47110` durch, schreibende Anfragen nur mit `X-Lykos: 1`. Der Start bricht ab, wenn die Bereichs- oder Routentabelle das verletzt.
 
 1. Nur der Kernel schreibt in die Kette. Ports senden Signale, die Oberfläche zeigt nur an.
 2. Kette und Texte sind append-only: SQLite-Trigger verbieten UPDATE und DELETE. Jedes Glied trägt den SHA-256 des vorigen.

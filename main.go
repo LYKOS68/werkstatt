@@ -1,5 +1,7 @@
-// LYKOS-OS: one file for start, ports, kernel, store, evaluation and sensor.
-// It grows until a part truly needs its own file. So far only window.go (pure Windows plumbing).
+// LYKOS-OS: one file, one execution path. main() is the only entry point.
+// Sections: 0 Cockpit (system boundary), 1 Start and ports, 2 Kernel, 3 Store,
+// 4 Evaluation, 5 Sensor, 6 Goal sentences, 7 Window.
+// A part gets its own file only when this file can no longer carry it.
 package main
 
 import (
@@ -7,6 +9,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"embed"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -23,12 +26,126 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
+	"unsafe"
 
+	webview2 "github.com/jchv/go-webview2"
+	"golang.org/x/sys/windows"
 	_ "modernc.org/sqlite"
 )
+
+// =============================================================================
+// 0. COCKPIT (SYSTEM BOUNDARY)
+//
+//	Task:         bound
+//	Input:        area table, route table, every HTTP request
+//	State:        none (both tables are fixed at build time)
+//	Effect:       start refuses a broken hierarchy; a request reaches a handler
+//	              only through the door
+//	Dependencies: none
+//	Check:        TestCockpitIsTheOnlyRoot, TestEveryRouteBelongsToAnArea, TestDoor
+//
+// Invariants, checked at every start (checkAreas, checkRoutes) and by tests:
+//
+//	A1  exactly one area has no parent, and that area is COCKPIT
+//	A2  every other area has COCKPIT as parent: nothing above, nothing beside
+//	A3  area IDs are unique
+//	R1  every route names a known area; no route without area
+//	D1  a request is served only if Host == listenAddress (no foreign site, no rebinding)
+//	D2  a writing request (not GET) is served only with the guard header
+//	K1  only the kernel writes the chain; its gate decides who may write what (section 2)
+// =============================================================================
+
+const (
+	areaCockpit = "cockpit"
+	areaRapLab  = "raplab"
+)
+
+var (
+	errAreaRoot   = errors.New("cockpit must be the only root")
+	errAreaParent = errors.New("area must hang directly below cockpit")
+	errAreaTwice  = errors.New("area id used twice")
+	errRouteArea  = errors.New("route without known area")
+	errForeign    = errors.New("foreign host")
+)
+
+// Area is one part of LYKOS-OS. Task answers "what can I do here?" on the first screen.
+type Area struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Parent string `json:"parent"`
+	Task   string `json:"task"`
+}
+
+var areas = []Area{
+	{ID: areaCockpit, Name: "COCKPIT", Task: "Steuern und prüfen: Ziele, Messungen, Systemzustand"},
+	{ID: areaRapLab, Name: "RAP-LAB", Parent: areaCockpit, Task: "Texte schreiben, jede Fassung bleibt erhalten"},
+}
+
+type route struct {
+	pattern string
+	area    string
+	handle  func(*Kernel) http.HandlerFunc
+}
+
+var routes = []route{
+	{"GET /api/cockpit", areaCockpit, handleCockpit},
+	{"POST /api/goal", areaCockpit, handleGoal},
+	{"POST /api/goal/preview", areaCockpit, handleGoalPreview},
+	{"POST /api/measurement", areaCockpit, handleSignal(measurementSignal)},
+	{"POST /api/text", areaRapLab, handleSignal(textSignal)},
+}
+
+func checkAreas(list []Area) error {
+	seen := map[string]bool{}
+	roots := 0
+	for _, area := range list {
+		if seen[area.ID] {
+			return fmt.Errorf("%w: %s", errAreaTwice, area.ID)
+		}
+		seen[area.ID] = true
+		if area.Parent == "" {
+			roots++
+		}
+		if area.Parent == "" && area.ID != areaCockpit {
+			return fmt.Errorf("%w: %s", errAreaRoot, area.ID)
+		}
+		if area.Parent != "" && area.Parent != areaCockpit {
+			return fmt.Errorf("%w: %s", errAreaParent, area.ID)
+		}
+	}
+	if roots != 1 {
+		return errAreaRoot
+	}
+	return nil
+}
+
+func checkRoutes(list []route, known []Area) error {
+	for _, r := range list {
+		if !slices.ContainsFunc(known, func(area Area) bool { return area.ID == r.area }) {
+			return fmt.Errorf("%w: %s", errRouteArea, r.pattern)
+		}
+	}
+	return nil
+}
+
+// door enforces D1 and D2 before any handler runs.
+func door(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != listenAddress {
+			writeJSON(w, http.StatusForbidden, errorResponse{Error: errForeign.Error()})
+			return
+		}
+		if r.Method != http.MethodGet && r.Header.Get(guardHeader) != guardValue {
+			writeJSON(w, http.StatusForbidden, errorResponse{Error: errMissingGuard.Error()})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 // =============================================================================
 // 1. START AND PORTS
@@ -38,7 +155,7 @@ import (
 //	State:        creates data/, appends to data/kernel.log
 //	Effect:       local HTTP server, START link, sensor running, window open;
 //	              closing the window ends the program
-//	Dependencies: kernel, store, sensor (this file), window.go, web/ (embedded)
+//	Dependencies: cockpit boundary, kernel, store, sensor, window, web/ (embedded)
 //	Check:        window shows KETTE OK; the start counter grows by one per start
 // =============================================================================
 
@@ -104,6 +221,9 @@ func main() {
 }
 
 func run(baseDir, dataDir string) error {
+	if err := errors.Join(checkAreas(areas), checkRoutes(routes, areas)); err != nil {
+		return fmt.Errorf("cockpit boundary: %w", err)
+	}
 	listener, err := net.Listen("tcp", listenAddress)
 	if err != nil {
 		log.Printf("already running, focusing window: %v", err)
@@ -182,12 +302,10 @@ func newServer(kernel *Kernel) (*http.Server, error) {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(web))
-	mux.HandleFunc("GET /api/cockpit", handleCockpit(kernel))
-	mux.HandleFunc("POST /api/goal", handleGoal(kernel))
-	mux.HandleFunc("POST /api/goal/preview", handleGoalPreview)
-	mux.HandleFunc("POST /api/measurement", handleSignal(kernel, measurementSignal))
-	mux.HandleFunc("POST /api/text", handleSignal(kernel, textSignal))
-	return &http.Server{Handler: mux, ReadHeaderTimeout: headerTimeout}, nil
+	for _, r := range routes {
+		mux.HandleFunc(r.pattern, r.handle(kernel))
+	}
+	return &http.Server{Handler: door(mux), ReadHeaderTimeout: headerTimeout}, nil
 }
 
 func serve(server *http.Server, listener net.Listener) {
@@ -213,15 +331,17 @@ func handleCockpit(kernel *Kernel) http.HandlerFunc {
 	}
 }
 
-func handleSignal[T any](kernel *Kernel, toSignal func(T) Signal) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var request T
-		if err := readJSON(w, r, &request); err != nil {
-			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
-			return
+func handleSignal[T any](toSignal func(T) Signal) func(*Kernel) http.HandlerFunc {
+	return func(kernel *Kernel) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			var request T
+			if err := readJSON(w, r, &request); err != nil {
+				writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
+				return
+			}
+			link, err := kernel.Send(toSignal(request))
+			respondWithLink(w, link, err)
 		}
-		link, err := kernel.Send(toSignal(request))
-		respondWithLink(w, link, err)
 	}
 }
 
@@ -236,12 +356,14 @@ func handleGoal(kernel *Kernel) http.HandlerFunc {
 	}
 }
 
-func handleGoalPreview(w http.ResponseWriter, r *http.Request) {
-	draft, ok := readGoalDraft(w, r)
-	if !ok {
-		return
+func handleGoalPreview(*Kernel) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		draft, ok := readGoalDraft(w, r)
+		if !ok {
+			return
+		}
+		writeJSON(w, http.StatusOK, draft)
 	}
-	writeJSON(w, http.StatusOK, draft)
 }
 
 func readGoalDraft(w http.ResponseWriter, r *http.Request) (GoalDraft, bool) {
@@ -271,9 +393,6 @@ func textSignal(request textRequest) Signal {
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, target any) error {
-	if r.Header.Get(guardHeader) != guardValue {
-		return errMissingGuard
-	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBytes))
 	decoder.DisallowUnknownFields()
 	return decoder.Decode(target)
@@ -1076,7 +1195,15 @@ type SystemStatus struct {
 	Activity  []DayCount   `json:"activity"`
 }
 
+// AreaStatus tells the first screen where the work of an area lies.
+type AreaStatus struct {
+	Area
+	Work int    `json:"work"`
+	Last string `json:"last"`
+}
+
 type Cockpit struct {
+	Areas   []AreaStatus  `json:"areas"`
 	ChainOK bool          `json:"chainOK"`
 	BreakAt int64         `json:"breakAt"`
 	Alerts  []Alert       `json:"alerts"`
@@ -1089,10 +1216,12 @@ type Cockpit struct {
 func evaluate(chain []Link, texts []TextVersion, now time.Time) Cockpit {
 	breakAt := firstBreak(chain, texts)
 	goals, systemGoals := splitGoals(goalStatuses(chain, now))
+	summaries := textSummaries(chain, texts)
 	return Cockpit{
+		Areas:   areaStatuses(chain, goals, summaries),
 		ChainOK: breakAt == 0, BreakAt: breakAt,
 		Alerts: alerts(breakAt, goals, systemGoals),
-		Goals:  goals, Events: events(chain, texts, now), Texts: textSummaries(chain, texts),
+		Goals:  goals, Events: events(chain, texts, now), Texts: summaries,
 		System: SystemStatus{
 			Owner: owner, Architect: architect, Healthy: breakAt == 0 && allDone(systemGoals),
 			Goals: systemGoals, LastScan: lastOfKind(chain, kindScan),
@@ -1100,6 +1229,33 @@ func evaluate(chain []Link, texts []TextVersion, now time.Time) Cockpit {
 			Counters:  countLinks(chain, texts), Activity: activity(chain, now),
 		},
 	}
+}
+
+// areaStatuses counts the owner's work per area; a new area needs its own case here.
+func areaStatuses(chain []Link, goals []GoalStatus, texts []TextSummary) []AreaStatus {
+	statuses := make([]AreaStatus, 0, len(areas))
+	for _, area := range areas {
+		status := AreaStatus{Area: area}
+		switch area.ID {
+		case areaCockpit:
+			status.Work = len(goals)
+			status.Last = lastOwnerTime(chain, kindGoal, kindMeasurement)
+		case areaRapLab:
+			status.Work = len(texts)
+			status.Last = lastOwnerTime(chain, kindText)
+		}
+		statuses = append(statuses, status)
+	}
+	return statuses
+}
+
+func lastOwnerTime(chain []Link, kinds ...string) string {
+	for _, link := range slices.Backward(chain) {
+		if link.Source == sourceOwner && slices.Contains(kinds, link.Kind) {
+			return link.Time
+		}
+	}
+	return ""
 }
 
 func firstBreak(chain []Link, texts []TextVersion) int64 {
@@ -2217,4 +2373,133 @@ func periodOf(lower string) string {
 		return periodWeek
 	}
 	return periodTotal
+}
+
+// =============================================================================
+// 7. WINDOW
+//
+//	Task:         show
+//	Input:        cockpit URL, data dir, icon bytes (.ico)
+//	State:        WebView2 profile in data/webview
+//	Effect:       own program window "LYKOS-OS" with wolf icon and dark title bar;
+//	              blocks until the window is closed
+//	Dependencies: WebView2 runtime (part of Windows 11), user32, dwmapi
+//	Check:        double click opens a window without a browser; a second start focuses it
+// =============================================================================
+
+const (
+	windowTitle     = "LYKOS-OS"
+	windowWidth     = 1440
+	windowHeight    = 920
+	webviewDirName  = "webview"
+	swRestore       = 9
+	dwmDarkMode     = 20
+	wmSetIcon       = 0x0080
+	iconSmall       = 0
+	iconBig         = 1
+	icoHeaderBytes  = 6
+	icoEntryBytes   = 16
+	icoVersion      = 0x00030000
+	icoFullEdge     = 256
+	createAsIcon    = 1
+	noFlags         = 0
+	defaultIconSize = 0
+)
+
+var (
+	user32                    = windows.NewLazySystemDLL("user32.dll")
+	procFindWindow            = user32.NewProc("FindWindowW")
+	procShowWindow            = user32.NewProc("ShowWindow")
+	procSetForegroundWindow   = user32.NewProc("SetForegroundWindow")
+	procSendMessage           = user32.NewProc("SendMessageW")
+	procCreateIconFromBytes   = user32.NewProc("CreateIconFromResourceEx")
+	procDwmSetWindowAttribute = windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute")
+	errNoWebView2             = errors.New("webview2 not available")
+	errNoWindow               = errors.New("no LYKOS-OS window found")
+)
+
+func showWindow(url, dataDir string, icon []byte) error {
+	view := webview2.NewWithOptions(webview2.WebViewOptions{
+		DataPath:  filepath.Join(dataDir, webviewDirName),
+		AutoFocus: true,
+		WindowOptions: webview2.WindowOptions{
+			Title: windowTitle, Width: windowWidth, Height: windowHeight, Center: true,
+		},
+	})
+	if view == nil {
+		return errNoWebView2
+	}
+	defer view.Destroy()
+	handle := uintptr(view.Window())
+	setWindowIcon(handle, icon)
+	useDarkTitleBar(handle)
+	view.Navigate(url)
+	view.Run()
+	return nil
+}
+
+func focusExistingWindow() error {
+	title, err := syscall.UTF16PtrFromString(windowTitle)
+	if err != nil {
+		return err
+	}
+	handle, _, _ := procFindWindow.Call(0, uintptr(unsafe.Pointer(title)))
+	if handle == 0 {
+		return errNoWindow
+	}
+	procShowWindow.Call(handle, swRestore)
+	procSetForegroundWindow.Call(handle)
+	return nil
+}
+
+func useDarkTitleBar(handle uintptr) {
+	enabled := int32(1)
+	procDwmSetWindowAttribute.Call(handle, dwmDarkMode, uintptr(unsafe.Pointer(&enabled)), unsafe.Sizeof(enabled))
+}
+
+func setWindowIcon(handle uintptr, ico []byte) {
+	image := largestIconImage(ico)
+	if handle == 0 || len(image) == 0 {
+		log.Printf("icon: no image")
+		return
+	}
+	icon, _, _ := procCreateIconFromBytes.Call(uintptr(unsafe.Pointer(&image[0])), uintptr(len(image)), createAsIcon, icoVersion, defaultIconSize, defaultIconSize, noFlags)
+	if icon == 0 {
+		log.Printf("icon: not loadable")
+		return
+	}
+	procSendMessage.Call(handle, wmSetIcon, iconSmall, icon)
+	procSendMessage.Call(handle, wmSetIcon, iconBig, icon)
+}
+
+// largestIconImage returns the image with the largest area from an .ico file.
+func largestIconImage(ico []byte) []byte {
+	if len(ico) < icoHeaderBytes {
+		return nil
+	}
+	count := int(binary.LittleEndian.Uint16(ico[4:6]))
+	var best []byte
+	bestArea := -1
+	for i := range count {
+		entry := icoHeaderBytes + i*icoEntryBytes
+		if entry+icoEntryBytes > len(ico) {
+			break
+		}
+		area := iconEdge(ico[entry]) * iconEdge(ico[entry+1])
+		size := int(binary.LittleEndian.Uint32(ico[entry+8:]))
+		offset := int(binary.LittleEndian.Uint32(ico[entry+12:]))
+		if offset+size > len(ico) || area <= bestArea {
+			continue
+		}
+		best, bestArea = ico[offset:offset+size], area
+	}
+	return best
+}
+
+// iconEdge reads an edge length; in .ico files 0 means 256 pixels.
+func iconEdge(value byte) int {
+	if value == 0 {
+		return icoFullEdge
+	}
+	return int(value)
 }

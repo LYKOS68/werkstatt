@@ -16,12 +16,15 @@
     <span class="visually-hidden">LYKOS-OS</span>
     <svg id="title" class="title" shape-rendering="crispEdges" aria-hidden="true"></svg>
   </div>
-  <div class="tabs" role="tablist">
-    <button class="tab" type="button" role="tab" data-area="cockpit">COCKPIT</button>
-    <button class="tab" type="button" role="tab" data-area="raplab">RAP-LAB</button>
-  </div>
+  <div class="tabs" id="tabs" role="tablist" aria-label="Bereiche"></div>
+  <p class="status" id="status" role="status">VERBINDE…</p>
   <button id="theme" class="theme" type="button" aria-label="Farbe wechseln" title="Farbe wechseln">◐</button>
 </nav>
+
+<header class="where">
+  <p class="crumb" id="crumb"></p>
+  <p class="task" id="task"></p>
+</header>
 
 <div id="alerts" class="alerts" role="alert" hidden></div>
 
@@ -37,6 +40,7 @@
         </div>
         <p class="understood" id="goal-preview" hidden></p>
       </form>
+      <p class="message" id="goal-message" hidden></p>
     </div>
   </section>
 
@@ -47,6 +51,13 @@
     </div>
   </section>
 
+  <section class="panel" data-panel="work" id="panel-work" hidden>
+    <h2><button class="panel-toggle" type="button">DEINE ARBEIT</button></h2>
+    <div class="panel-body">
+      <ul class="work" id="work"></ul>
+    </div>
+  </section>
+
   <section class="panel" data-panel="story" id="panel-story" hidden>
     <h2><button class="panel-toggle" type="button">VERLAUF</button></h2>
     <div class="panel-body">
@@ -54,7 +65,7 @@
     </div>
   </section>
 
-  <section class="panel technical" data-panel="technical" data-collapsed-default="true">
+  <section class="panel technical" data-panel="technical">
     <h2><button class="panel-toggle" type="button">TECHNIK <span class="summary" id="technical-summary"></span></button></h2>
     <div class="panel-body technical-body">
       <div>

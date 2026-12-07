@@ -1,29 +1,53 @@
 "use strict";
 
-const API = { cockpit: "/api/cockpit", goal: "/api/goal", measurement: "/api/measurement", text: "/api/text" };
+const API = { cockpit: "/api/cockpit", goal: "/api/goal", preview: "/api/goal/preview", measurement: "/api/measurement", text: "/api/text" };
 const HEADERS = { "Content-Type": "application/json", "X-Lykos": "1" };
 const REFRESH_MS = 5000;
+const PREVIEW_DELAY_MS = 300;
+const ROOT_AREA = "cockpit";
 const THEMES = ["blue", "red", "green", "purple"];
 const THEME_LABELS = { blue: "BLAU", red: "ROT", green: "GRÜN", purple: "LILA" };
-const AREAS = ["cockpit", "raplab"];
 const STORAGE = { theme: "lykos-theme", area: "lykos-area", collapsed: "lykos-collapsed" };
+const COLLAPSED_DEFAULT = ["technical"];
 const SYSTEM_PREFIX = "SYS·";
 const ROOT_HOTSPOT = ".";
 const DIRECTION_MAX = "MAX";
 const FULL_FULFILMENT = 100;
+const STEP = 1;
 const STATUS_CONFLICT = 409;
 const NUMBER = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 });
 const REASON_LABELS = {
   kind: "unbekannte Art", source: "falsche Quelle", target: "Name fehlt oder zu lang", value: "Wert ungültig oder zu groß",
   direction: "Richtung ungültig", unit: "Einheit zu lang", unknown_goal: "Ziel unbekannt",
-  system_prefix: "SYS· ist dem Kern vorbehalten", text: "Titel oder Text fehlt oder zu lang",
+  system_prefix: "SYS· ist dem Kern vorbehalten", text: "Titel oder Text fehlt oder zu lang", period: "Zeitraum ungültig",
+  no_number: "Keine Zahl im Satz gefunden",
 };
+const PERIOD_LABELS = { TAG: "PRO TAG", WOCHE: "PRO WOCHE", "": "GESAMT" };
+const STATE_LABELS = { done: "GESCHAFFT", open: "OFFEN", risk: "KNAPP", over: "ÜBER GRENZE", missed: "VERFEHLT" };
+const WORK_LABELS = { cockpit: "ZIELE", raplab: "TEXTE" };
 const TEXT = {
-  connecting: "VERBINDE…", online: "KERN ONLINE", offline: "KERN OFFLINE", chainOK: "KETTE OK",
-  chainBroken: (seq) => `BRUCH BEI #${seq}`, theme: (name) => `FARBE: ${name}`, rootHotspot: "HAUPTORDNER",
+  offline: "KERN OFFLINE", chainOK: "KERN ONLINE · KETTE OK", chainBroken: (seq) => `KERN ONLINE · BRUCH BEI #${seq}`,
+  theme: (name) => `FARBE: ${name}`, rootHotspot: "HAUPTORDNER", healthy: "ALLES OK", unhealthy: "PRÜFEN",
   rejected: (reasons) => `Abgelehnt: ${reasons.map((r) => REASON_LABELS[r] || r).join(", ")} · als FAIL in der Kette`,
   unchanged: "Keine Änderung, nichts gespeichert.", saved: (seq) => `Gespeichert als Glied #${seq}.`,
   lines: (count) => `${count} ZEILEN`, versions: (count) => `${count} FASSUNG${count === 1 ? "" : "EN"}`,
+  understood: (draft) => `Verstanden: ${draft.name} · ${draft.direction === DIRECTION_MAX ? "höchstens" : "mindestens"} ${withUnit(draft.target, draft.unit)} · ${PERIOD_LABELS[draft.period]}`,
+  work: (area) => `${area.work} ${WORK_LABELS[area.id] || ""}${area.last ? ` · zuletzt ${dateText(area.last)}` : " · noch leer"}`,
+  streak: (days) => `SERIE ${days}`,
+  identity: (system) => `ANKER ${system.owner} · ARCHITEKT ${system.architect} · ${system.counters.links} GLIEDER`,
+};
+const ALERT_TEXT = {
+  chain: (alert) => `KETTE GEBROCHEN BEI GLIED #${alert.seq}`,
+  system: (alert) => `SYSTEMPRÜFUNG VERFEHLT: ${alert.name.slice(SYSTEM_PREFIX.length)}`,
+  risk: (alert) => `${alert.name}: HEUTE NOCH OFFEN`,
+  over: (alert) => `${alert.name}: GRENZE ÜBERSCHRITTEN`,
+};
+const STORY_TEXT = {
+  goal: (e) => `Neues Ziel: ${e.name} · ${withUnit(e.target, e.unit)} ${PERIOD_LABELS[e.period]}`,
+  progress: (e) => `${e.name}: +${withUnit(e.value, e.unit)} → ${number(e.total)} von ${number(e.target)}`,
+  reached: (e) => `${e.name} geschafft: ${number(e.total)} von ${number(e.target)} ${e.unit}`,
+  text: (e) => `RAP-LAB: neue Fassung von „${e.name}“`,
+  rejected: (e) => `Abgelehnt${e.name ? `: ${e.name}` : ""}`,
 };
 const PIXEL = 3;
 const MARGIN = { left: 46, right: 12, top: 12, bottom: 22 };
@@ -44,7 +68,7 @@ const GLYPH_WIDTH = 6;
 const GLYPH_HEIGHT = 7;
 const RAIN = { drops: 240, runners: 14, streaks: 70, minRadius: 1.2, maxRadius: 7, trailGap: 18, trailLifeMs: 9000 };
 
-const view = { selectedGoal: "", selectedText: "", cockpit: null };
+const view = { areas: [], area: "", selectedText: "", cockpit: null, previewTimer: 0 };
 
 // --- Helpers ------------------------------------------------------------------
 
@@ -103,10 +127,6 @@ function writeStored(key, value) {
   }
 }
 
-function isSystemGoal(name) {
-  return name.startsWith(SYSTEM_PREFIX);
-}
-
 function countLines(content) {
   return content.split("\n").filter((line) => line.trim() !== "").length;
 }
@@ -122,7 +142,7 @@ function applyTheme(theme) {
   setText("theme", TEXT.theme(THEME_LABELS[theme]));
   writeStored(STORAGE.theme, theme);
   rain.color = cssVar("--accent-light");
-  if (view.cockpit) drawCharts(view.cockpit);
+  if (view.cockpit) drawActivity(byId("activity"), view.cockpit.system.activity);
 }
 
 function storedTheme() {
@@ -164,18 +184,43 @@ function drawTitle() {
   });
 }
 
-// --- Navigation and panels ------------------------------------------------------------
+// --- Navigation: COCKPIT is the root, every area hangs directly below it ----------------
 
-function openArea(area) {
-  AREAS.forEach((name) => show(`area-${name}`, name === area));
-  document.querySelectorAll(".tab").forEach((tab) => tab.setAttribute("aria-selected", String(tab.dataset.area === area)));
-  writeStored(STORAGE.area, area);
-  if (area === "cockpit" && view.cockpit) drawCharts(view.cockpit);
+function areaById(id) {
+  return view.areas.find((area) => area.id === id);
 }
 
-function storedArea() {
-  const area = readStored(STORAGE.area, AREAS[0]);
-  return AREAS.includes(area) ? area : AREAS[0];
+function tabFor(area) {
+  const tab = element("button", area.parent ? "tab child" : "tab root", area.name);
+  tab.type = "button";
+  tab.setAttribute("role", "tab");
+  tab.dataset.area = area.id;
+  tab.addEventListener("click", () => openArea(area.id));
+  return tab;
+}
+
+function buildAreas(areas) {
+  view.areas = areas;
+  byId("tabs").replaceChildren(...areas.map(tabFor));
+  areas.forEach((area) => {
+    if (!byId(`area-${area.id}`)) console.error(`area without screen: ${area.id}`);
+  });
+}
+
+function drawWhere(area) {
+  const parent = area.parent ? areaById(area.parent) : undefined;
+  setText("crumb", parent ? `${parent.name} › ${area.name}` : area.name);
+  setText("task", area.task);
+}
+
+function openArea(id) {
+  const area = areaById(id) || areaById(ROOT_AREA);
+  view.area = area.id;
+  view.areas.forEach((item) => show(`area-${item.id}`, item.id === area.id));
+  document.querySelectorAll(".tab").forEach((tab) => tab.setAttribute("aria-selected", String(tab.dataset.area === area.id)));
+  drawWhere(area);
+  writeStored(STORAGE.area, area.id);
+  if (area.id === ROOT_AREA && view.cockpit) drawActivity(byId("activity"), view.cockpit.system.activity);
 }
 
 function setCollapsed(panel, collapsed) {
@@ -184,16 +229,16 @@ function setCollapsed(panel, collapsed) {
 }
 
 function togglePanel(panel) {
-  const collapsed = readStored(STORAGE.collapsed, []);
+  const collapsed = readStored(STORAGE.collapsed, COLLAPSED_DEFAULT);
   const name = panel.dataset.panel;
   const next = collapsed.includes(name) ? collapsed.filter((item) => item !== name) : [...collapsed, name];
   writeStored(STORAGE.collapsed, next);
   setCollapsed(panel, next.includes(name));
-  if (!next.includes(name) && view.cockpit) drawCharts(view.cockpit);
+  if (!next.includes(name) && view.cockpit) drawActivity(byId("activity"), view.cockpit.system.activity);
 }
 
 function connectPanels() {
-  const collapsed = readStored(STORAGE.collapsed, []);
+  const collapsed = readStored(STORAGE.collapsed, COLLAPSED_DEFAULT);
   document.querySelectorAll(".panel").forEach((panel) => {
     setCollapsed(panel, collapsed.includes(panel.dataset.panel));
     panel.querySelector(".panel-toggle").addEventListener("click", () => togglePanel(panel));
@@ -203,10 +248,80 @@ function connectPanels() {
 // --- Cockpit ------------------------------------------------------------------------
 
 function drawStatus(cockpit) {
-  const chainStatus = byId("chain-status");
-  chainStatus.textContent = cockpit.chainOK ? TEXT.chainOK : TEXT.chainBroken(cockpit.breakAt);
-  chainStatus.classList.toggle("broken", !cockpit.chainOK);
-  chainStatus.hidden = false;
+  const status = byId("status");
+  status.textContent = cockpit.chainOK ? TEXT.chainOK : TEXT.chainBroken(cockpit.breakAt);
+  status.classList.toggle("broken", !cockpit.chainOK);
+}
+
+function drawAlerts(alerts) {
+  show("alerts", alerts.length > 0);
+  byId("alerts").replaceChildren(...alerts.map((alert) => element("p", "", (ALERT_TEXT[alert.kind] || (() => alert.kind))(alert))));
+}
+
+function targetText(goal) {
+  const sign = goal.direction === DIRECTION_MAX ? "≤" : "≥";
+  return `${sign} ${withUnit(goal.target, goal.unit)}`;
+}
+
+function progressBar(goal) {
+  const bar = element("span", "bar");
+  const fill = element("span");
+  fill.style.width = `${Math.min(FULL_FULFILMENT, goal.fulfilment)}%`;
+  bar.appendChild(fill);
+  return bar;
+}
+
+function goalCard(goal) {
+  const card = element("article", `card state-${goal.state}`);
+  const head = element("header");
+  head.appendChild(element("h3", "", goal.name));
+  head.appendChild(element("span", "state", STATE_LABELS[goal.state] || goal.state));
+  card.appendChild(head);
+  card.appendChild(element("p", "numbers", `${number(goal.actual)} / ${targetText(goal)} · ${PERIOD_LABELS[goal.period]}`));
+  card.appendChild(progressBar(goal));
+  const foot = element("footer");
+  foot.appendChild(element("small", "", goal.streak > 0 ? TEXT.streak(goal.streak) : ""));
+  const plus = element("button", "plus", `+${STEP}`);
+  plus.type = "button";
+  plus.addEventListener("click", () => submit(API.measurement, { goal: goal.name, value: STEP }, "goal-message", () => {}));
+  foot.appendChild(plus);
+  card.appendChild(foot);
+  return card;
+}
+
+function drawGoals(goals) {
+  show("panel-goals", goals.length > 0);
+  byId("goals").replaceChildren(...goals.map(goalCard));
+}
+
+function workRow(area) {
+  const row = element("li");
+  const button = element("button");
+  button.type = "button";
+  button.appendChild(element("strong", "", area.name));
+  button.appendChild(element("span", "", area.task));
+  button.appendChild(element("small", "", TEXT.work(area)));
+  button.addEventListener("click", () => openArea(area.id));
+  row.appendChild(button);
+  return row;
+}
+
+function drawWork(areas) {
+  const children = areas.filter((area) => area.parent === ROOT_AREA);
+  show("panel-work", children.length > 0);
+  byId("work").replaceChildren(...children.map(workRow));
+}
+
+function storyRow(event) {
+  const row = element("li", `event-${event.kind}`);
+  row.appendChild(element("span", "", (STORY_TEXT[event.kind] || (() => event.kind))(event)));
+  row.appendChild(element("small", "", dateText(event.time)));
+  return row;
+}
+
+function drawStory(events) {
+  show("panel-story", events.length > 0);
+  byId("story").replaceChildren(...events.map(storyRow));
 }
 
 function drawCounters(counters) {
@@ -219,69 +334,12 @@ function drawCounters(counters) {
   setText("count-texts", counters.texts);
 }
 
-function fulfilmentCell(goal) {
-  const cell = element("td");
-  if (!goal.hasActual) return cell;
-  cell.appendChild(element("span", "", `${number(goal.fulfilment)} %`));
-  const bar = element("span", "bar");
-  const fill = element("span");
-  fill.style.width = `${Math.min(FULL_FULFILMENT, goal.fulfilment)}%`;
-  bar.appendChild(fill);
-  cell.appendChild(bar);
-  return cell;
-}
-
-function gapText(goal) {
-  if (!goal.hasActual) return "";
-  if (goal.gapNow < goal.gapStart) return `${number(goal.gapNow)} ▼`;
-  if (goal.gapNow > goal.gapStart) return `${number(goal.gapNow)} ▲`;
-  return `${number(goal.gapNow)} =`;
-}
-
-function targetText(goal) {
-  const sign = goal.direction === DIRECTION_MAX ? "≤" : "≥";
-  return `${sign} ${withUnit(goal.target, goal.unit)}`;
-}
-
-function isFulfilled(goal) {
-  return goal.hasActual && goal.fulfilment >= FULL_FULFILMENT;
-}
-
-function goalRow(goal) {
-  const row = element("tr", goal.name === view.selectedGoal ? "selected" : "");
-  row.appendChild(element("td", "", goal.name));
-  row.appendChild(element("td", "", targetText(goal)));
-  row.appendChild(element("td", "", goal.hasActual ? withUnit(goal.actual, goal.unit) : ""));
-  row.appendChild(element("td", isFulfilled(goal) ? "good" : "bad", goal.hasActual ? number(goal.difference) : ""));
-  row.appendChild(fulfilmentCell(goal));
-  row.appendChild(element("td", "", gapText(goal)));
-  row.addEventListener("click", () => selectGoal(goal.name));
-  return row;
-}
-
-function drawGoals(goals) {
-  show("panel-goals", goals.length > 0);
-  byId("goals").replaceChildren(...goals.map(goalRow));
-}
-
-function fillGoalSelect(goals) {
-  const select = byId("measurement-goal");
-  const previous = select.value;
-  select.replaceChildren(...goals.map((goal) => {
-    const option = element("option", "", goal.name);
-    option.value = goal.name;
-    return option;
-  }));
-  if (goals.some((goal) => goal.name === previous)) select.value = previous;
-  show("measurement-form", goals.length > 0);
-}
-
 function systemGoalRow(goal) {
   const row = element("tr");
   row.appendChild(element("td", "", goal.name.slice(SYSTEM_PREFIX.length)));
   row.appendChild(element("td", "", targetText(goal)));
   row.appendChild(element("td", "", goal.hasActual ? withUnit(goal.actual, goal.unit) : ""));
-  row.appendChild(element("td", isFulfilled(goal) ? "good" : "bad", goal.hasActual ? `${number(goal.fulfilment)} %` : ""));
+  row.appendChild(element("td", goal.state === "done" ? "good" : "bad", goal.hasActual ? `${number(goal.fulfilment)} %` : ""));
   return row;
 }
 
@@ -296,52 +354,42 @@ function reactionRow(link) {
   return row;
 }
 
-function drawControlLoop(cockpit) {
-  show("panel-control", cockpit.systemGoals.length > 0);
-  byId("system-goals").replaceChildren(...cockpit.systemGoals.map(systemGoalRow));
-  const scan = cockpit.lastScan;
+function drawTechnical(system) {
+  setText("technical-summary", system.healthy ? TEXT.healthy : TEXT.unhealthy);
+  byId("technical-summary").classList.toggle("bad", !system.healthy);
+  byId("system-goals").replaceChildren(...system.goals.map(systemGoalRow));
+  const scan = system.lastScan;
   show("scan-values", scan !== null);
   if (scan) {
     setText("scan-time", dateText(scan.time));
     setText("scan-changes", number(scan.value));
     setText("scan-hotspot", scan.unit ? hotspotText(scan.unit) : "");
   }
-  const hasReactions = cockpit.reactions.length > 0;
+  const hasReactions = system.reactions.length > 0;
   show("reactions-title", hasReactions);
   show("reactions", hasReactions);
-  byId("reactions").replaceChildren(...cockpit.reactions.map(reactionRow));
-}
-
-function selectedGoal(cockpit) {
-  return cockpit.goals.find((goal) => goal.name === view.selectedGoal);
-}
-
-function drawCharts(cockpit) {
-  const goal = selectedGoal(cockpit);
-  const hasHistory = goal !== undefined && goal.history.length > 0;
-  show("panel-history", hasHistory);
-  if (hasHistory) {
-    setText("history-name", goal.name);
-    drawHistory(byId("history"), goal.history);
-  }
-  drawActivity(byId("activity"), cockpit.activity);
+  byId("reactions").replaceChildren(...system.reactions.map(reactionRow));
+  drawCounters(system.counters);
+  setText("identity", TEXT.identity(system));
+  drawActivity(byId("activity"), system.activity);
 }
 
 function drawCockpit(cockpit) {
-  if (!view.selectedGoal && cockpit.goals.length > 0) view.selectedGoal = cockpit.goals[0].name;
+  if (view.areas.length === 0) {
+    buildAreas(cockpit.areas);
+    openArea(storedArea());
+  }
   drawStatus(cockpit);
-  drawCounters(cockpit.counters);
+  drawAlerts(cockpit.alerts);
   drawGoals(cockpit.goals);
-  fillGoalSelect(cockpit.goals);
-  drawControlLoop(cockpit);
-  drawCharts(cockpit);
+  drawWork(cockpit.areas);
+  drawStory(cockpit.events);
+  drawTechnical(cockpit.system);
   drawTexts(cockpit.texts);
 }
 
-function selectGoal(name) {
-  view.selectedGoal = name;
-  byId("measurement-goal").value = name;
-  if (view.cockpit) drawCockpit(view.cockpit);
+function storedArea() {
+  return readStored(STORAGE.area, ROOT_AREA);
 }
 
 // --- Charts (pixel style) -----------------------------------------------------------
@@ -362,49 +410,12 @@ function snap(value) {
   return Math.round(value / PIXEL) * PIXEL;
 }
 
-function valueRange(points) {
-  const values = points.flatMap((point) => [point.target, point.actual]);
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  if (min === max) return { min: min - 1, max: max + 1 };
-  return { min, max };
-}
-
 function drawAxes(context, canvas, range) {
   context.fillStyle = cssVar("--accent-dark");
   context.fillRect(MARGIN.left, canvas.height - MARGIN.bottom, canvas.width - MARGIN.left - MARGIN.right, PIXEL);
   context.fillStyle = cssVar("--accent");
   context.fillText(number(range.max), 4, MARGIN.top + 8);
   context.fillText(number(range.min), 4, canvas.height - MARGIN.bottom);
-}
-
-function drawLine(context, points, color, dashed) {
-  context.strokeStyle = color;
-  context.lineWidth = PIXEL;
-  context.setLineDash(dashed ? [PIXEL * 2, PIXEL * 2] : []);
-  context.beginPath();
-  points.forEach(([x, y], i) => (i === 0 ? context.moveTo(x, y) : context.lineTo(x, y)));
-  context.stroke();
-  context.setLineDash([]);
-}
-
-function steps(points) {
-  return points.flatMap(([x, y], i) => (i === 0 ? [[x, y]] : [[x, points[i - 1][1]], [x, y]]));
-}
-
-function drawHistory(canvas, points) {
-  const context = prepareCanvas(canvas);
-  const range = valueRange(points);
-  const width = canvas.width - MARGIN.left - MARGIN.right;
-  const height = canvas.height - MARGIN.top - MARGIN.bottom;
-  const xOf = (i) => snap(MARGIN.left + (points.length === 1 ? width / 2 : (i / (points.length - 1)) * width));
-  const yOf = (value) => snap(MARGIN.top + (1 - (value - range.min) / (range.max - range.min)) * height);
-  drawAxes(context, canvas, range);
-  drawLine(context, steps(points.map((point, i) => [xOf(i), yOf(point.target)])), cssVar("--accent-light"), true);
-  const actual = points.map((point, i) => [xOf(i), yOf(point.actual)]);
-  drawLine(context, actual, cssVar("--accent"), false);
-  context.fillStyle = cssVar("--accent-light");
-  actual.forEach(([x, y]) => context.fillRect(x - PIXEL, y - PIXEL, PIXEL * 2, PIXEL * 2));
 }
 
 function drawActivity(canvas, days) {
@@ -471,9 +482,10 @@ function updateLineCount() {
 
 // --- Network ------------------------------------------------------------------------
 
-function setConnection(online) {
-  setText("connection", online ? TEXT.online : TEXT.offline);
-  if (!online) show("chain-status", false);
+function setOffline() {
+  const status = byId("status");
+  status.textContent = TEXT.offline;
+  status.classList.add("broken");
 }
 
 async function refresh() {
@@ -481,17 +493,17 @@ async function refresh() {
     const response = await fetch(API.cockpit, { cache: "no-store" });
     if (!response.ok) throw new Error(`cockpit ${response.status}`);
     view.cockpit = await response.json();
-    drawCockpit(view.cockpit);
-    setConnection(true);
   } catch {
-    setConnection(false);
+    setOffline();
+    return;
   }
+  drawCockpit(view.cockpit);
 }
 
 function errorText(status, body) {
   if (status === STATUS_CONFLICT) return TEXT.unchanged;
   if (body.reasons) return TEXT.rejected(body.reasons);
-  return body.error || `Status ${status}`;
+  return REASON_LABELS[body.error] || body.error || `Status ${status}`;
 }
 
 async function send(url, data) {
@@ -523,14 +535,17 @@ async function submit(url, data, messageId, onSuccess) {
   await refresh();
 }
 
-function goalFromForm(form) {
-  const fields = new FormData(form);
-  return { name: fields.get("name"), target: Number(fields.get("target")), unit: fields.get("unit"), direction: fields.get("direction") };
-}
-
-function measurementFromForm(form) {
-  const fields = new FormData(form);
-  return { goal: fields.get("goal"), value: Number(fields.get("value")) };
+async function previewGoal(sentence) {
+  if (sentence.trim() === "") {
+    show("goal-preview", false);
+    return;
+  }
+  try {
+    setText("goal-preview", TEXT.understood(await send(API.preview, { sentence })));
+  } catch (error) {
+    setText("goal-preview", error.message);
+  }
+  show("goal-preview", true);
 }
 
 function textFromForm(form) {
@@ -540,16 +555,16 @@ function textFromForm(form) {
 
 function connectForms() {
   const goalForm = byId("goal-form");
-  const measurementForm = byId("measurement-form");
   const textForm = byId("text-form");
+  goalForm.elements.sentence.addEventListener("input", () => {
+    clearTimeout(view.previewTimer);
+    view.previewTimer = setTimeout(() => previewGoal(goalForm.elements.sentence.value), PREVIEW_DELAY_MS);
+  });
   goalForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    submit(API.goal, goalFromForm(goalForm), "capture-message", () => goalForm.reset());
-  });
-  measurementForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    submit(API.measurement, measurementFromForm(measurementForm), "capture-message", () => {
-      measurementForm.elements.value.value = "";
+    submit(API.goal, { sentence: goalForm.elements.sentence.value }, "goal-message", () => {
+      goalForm.reset();
+      show("goal-preview", false);
     });
   });
   textForm.addEventListener("submit", (event) => {
@@ -688,12 +703,9 @@ function start() {
   startRain();
   applyTheme(storedTheme());
   byId("theme").addEventListener("click", () => applyTheme(nextTheme(document.documentElement.dataset.theme)));
-  document.querySelectorAll(".tab").forEach((tab) => tab.addEventListener("click", () => openArea(tab.dataset.area)));
   connectPanels();
   connectForms();
-  openArea(storedArea());
-  window.addEventListener("resize", () => view.cockpit && drawCharts(view.cockpit));
-  setText("connection", TEXT.connecting);
+  window.addEventListener("resize", () => view.cockpit && drawActivity(byId("activity"), view.cockpit.system.activity));
   refresh();
   setInterval(refresh, REFRESH_MS);
 }

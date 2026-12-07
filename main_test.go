@@ -6,8 +6,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -452,4 +455,101 @@ func TestSelfTestCatchesForgery(t *testing.T) {
 func hexSHA256(text string) string {
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:])
+}
+
+// --- Cockpit boundary (section 0) -------------------------------------------------
+
+func TestCockpitIsTheOnlyRoot(t *testing.T) {
+	if err := checkAreas(areas); err != nil {
+		t.Fatalf("real area table broken: %v", err)
+	}
+	broken := map[string][]Area{
+		"second root":   {{ID: areaCockpit}, {ID: "x"}},
+		"above cockpit": {{ID: "x"}, {ID: areaCockpit, Parent: "x"}},
+		"nested":        {{ID: areaCockpit}, {ID: "a", Parent: areaCockpit}, {ID: "b", Parent: "a"}},
+		"twice":         {{ID: areaCockpit}, {ID: "a", Parent: areaCockpit}, {ID: "a", Parent: areaCockpit}},
+		"no root":       {},
+	}
+	for name, list := range broken {
+		if checkAreas(list) == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestEveryRouteBelongsToAnArea(t *testing.T) {
+	if err := checkRoutes(routes, areas); err != nil {
+		t.Fatal(err)
+	}
+	if checkRoutes([]route{{pattern: "GET /x", area: "canvas"}}, areas) == nil {
+		t.Fatal("route of unknown area accepted")
+	}
+}
+
+func TestDoor(t *testing.T) {
+	kernel, _ := startTestKernel(t)
+	server, err := newServer(kernel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name, method, host, guard string
+		want                      int
+	}{
+		{"own GET", http.MethodGet, listenAddress, "", http.StatusOK},
+		{"foreign host", http.MethodGet, "evil.example:47110", "", http.StatusForbidden},
+		{"POST without guard", http.MethodPost, listenAddress, "", http.StatusForbidden},
+		{"POST with guard", http.MethodPost, listenAddress, guardValue, http.StatusOK},
+	}
+	for _, c := range cases {
+		path := "/api/cockpit"
+		body := ""
+		if c.method == http.MethodPost {
+			path, body = "/api/goal/preview", `{"sentence":"Ich will jeden Tag 10 Liegestütze schaffen"}`
+		}
+		request := httptest.NewRequest(c.method, path, strings.NewReader(body))
+		request.Host = c.host
+		if c.guard != "" {
+			request.Header.Set(guardHeader, c.guard)
+		}
+		recorder := httptest.NewRecorder()
+		server.Handler.ServeHTTP(recorder, request)
+		if recorder.Code != c.want {
+			t.Errorf("%s: status %d, want %d", c.name, recorder.Code, c.want)
+		}
+	}
+}
+
+// TestScreenMatchesScript catches the break where app.js looks for an element
+// that index.html no longer has: then the whole screen stays empty.
+func TestScreenMatchesScript(t *testing.T) {
+	script, err := webFiles.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := webFiles.ReadFile("web/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, match := range regexp.MustCompile(`byId\("([^"]+)"\)`).FindAllStringSubmatch(string(script), -1) {
+		if !strings.Contains(string(page), `id="`+match[1]+`"`) {
+			t.Errorf("app.js needs #%s, index.html lacks it", match[1])
+		}
+	}
+}
+
+func TestAreasCarryWork(t *testing.T) {
+	kernel, _ := startTestKernel(t)
+	if _, err := kernel.Send(textSignalFor("Erster", "Zeile eins")); err != nil {
+		t.Fatal(err)
+	}
+	chain, texts := kernel.State()
+	cockpit := evaluate(chain, texts, time.Now())
+	if len(cockpit.Areas) != len(areas) || cockpit.Areas[0].ID != areaCockpit {
+		t.Fatalf("areas: %+v", cockpit.Areas)
+	}
+	lab := cockpit.Areas[1]
+	if lab.ID != areaRapLab || lab.Work != 1 || lab.Last == "" {
+		t.Fatalf("raplab: %+v", lab)
+	}
 }
