@@ -24,13 +24,17 @@ Das Skript holt SQLite (`modernc.org/sqlite`, reines Go) und das Fenster (`go-we
 ```
 LYKOS-OS/
   main.go        0. Cockpit (Systemgrenze)  1. Start und Ports  2. Kernel  3. Store
-                 4. Evaluation  5. Sensor  6. Zielsätze  7. Fenster (WebView2, Wolf-Icon)
+                 4. Evaluation  5. Sensor  6. Zielsätze  7. Bibliothek  8. Fenster (WebView2, Wolf-Icon)
+                 9. Reime (GET /api/rhymes)
   main_test.go   Tests für Systemgrenze, Tür, Bildschirm-Parität, Gate, Fälschung, Texte, Speicher, Regelkreis
   web/           Oberfläche (HTML, CSS, JS, wolf.ico), in die exe eingebettet
+  reime/         Einsilber-Reimlisten pro Vokal + Wortarten (aus Branch web, docs/), in die exe eingebettet
   data/          lykos.db, kernel.log, snapshot.json, berichte/, webview/
 ```
 
 ## Feste Regeln
+
+B. Bibliothek = Ordner `Documents\LYKOS-BIBLIOTHEK` (außerhalb des Repos, nie auf GitHub). Jeder Pfad bleibt in diesem Ordner. Speichern nur, wenn die Datei seit dem Öffnen unverändert ist (Hash), erst als `TEXT`-Glied in die Kette (Titel = Pfad), dann auf die Platte; Zeilenenden der Datei bleiben erhalten. Neu anlegen überschreibt nie. Gelöscht wird nichts.
 
 0. COCKPIT ist die oberste Systemgrenze: genau ein Bereich ohne Eltern (COCKPIT), jeder andere hängt direkt darunter. Jede Route gehört zu einem Bereich. Die Tür lässt nur Host `127.0.0.1:47110` durch, schreibende Anfragen nur mit `X-Lykos: 1`. Der Start bricht ab, wenn die Bereichs- oder Routentabelle das verletzt.
 

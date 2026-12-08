@@ -1,6 +1,6 @@
 // LYKOS-OS: one file, one execution path. main() is the only entry point.
 // Sections: 0 Cockpit (system boundary), 1 Start and ports, 2 Kernel, 3 Store,
-// 4 Evaluation, 5 Sensor, 6 Goal sentences, 7 Window.
+// 4 Evaluation, 5 Sensor, 6 Goal sentences, 7 Library, 8 Window, 9 Rhymes.
 // A part gets its own file only when this file can no longer carry it.
 package main
 
@@ -21,11 +21,13 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -61,7 +63,8 @@ import (
 
 const (
 	areaCockpit = "cockpit"
-	areaRapLab  = "raplab"
+	areaRap     = "rap"
+	areaRhymes  = "reime"
 )
 
 var (
@@ -82,21 +85,32 @@ type Area struct {
 
 var areas = []Area{
 	{ID: areaCockpit, Name: "COCKPIT", Task: "Steuern und prüfen: Ziele, Messungen, Systemzustand"},
-	{ID: areaRapLab, Name: "RAP-LAB", Parent: areaCockpit, Task: "Texte schreiben, jede Fassung bleibt erhalten"},
+	{ID: areaRap, Name: "RAP", Parent: areaCockpit, Task: "Bibliothek: Lyrics und Reimbuch öffnen, bearbeiten, speichern; jede Fassung bleibt erhalten"},
+	{ID: areaRhymes, Name: "REIME", Parent: areaCockpit, Task: "Reimlisten: Einsilber nach Vokal, Reim suchen, nach Wortart filtern"},
+}
+
+// ports is everything a handler may reach: the kernel and the library folder.
+type ports struct {
+	kernel  *Kernel
+	library string
 }
 
 type route struct {
 	pattern string
 	area    string
-	handle  func(*Kernel) http.HandlerFunc
+	handle  func(ports) http.HandlerFunc
 }
 
 var routes = []route{
 	{"GET /api/cockpit", areaCockpit, handleCockpit},
 	{"POST /api/goal", areaCockpit, handleGoal},
 	{"POST /api/goal/preview", areaCockpit, handleGoalPreview},
-	{"POST /api/measurement", areaCockpit, handleSignal(measurementSignal)},
-	{"POST /api/text", areaRapLab, handleSignal(textSignal)},
+	{"POST /api/measurement", areaCockpit, handleMeasurement},
+	{"GET /api/library/tree", areaRap, handleLibraryTree},
+	{"GET /api/library/file", areaRap, handleLibraryFile},
+	{"POST /api/library/file", areaRap, handleLibrarySave},
+	{"POST /api/library/new", areaRap, handleLibraryNew},
+	{"GET /api/rhymes", areaRhymes, handleRhymes},
 }
 
 func checkAreas(list []Area) error {
@@ -193,11 +207,6 @@ type measurementRequest struct {
 	Value float64 `json:"value"`
 }
 
-type textRequest struct {
-	Title   string `json:"title"`
-	Content string `json:"content"`
-}
-
 type errorResponse struct {
 	Error   string   `json:"error"`
 	Reasons []string `json:"reasons,omitempty"`
@@ -244,7 +253,11 @@ func run(baseDir, dataDir string) error {
 	}
 	stopSensor := startSensor(kernel, SensorConfig{Root: baseDir, DataDir: dataDir, Interval: sensorInterval, Clock: time.Now})
 	defer stopSensor()
-	server, err := newServer(kernel)
+	library, err := libraryDir()
+	if err != nil {
+		return fmt.Errorf("library: %w", err)
+	}
+	server, err := newServer(ports{kernel: kernel, library: library})
 	if err != nil {
 		return fmt.Errorf("server: %w", err)
 	}
@@ -295,7 +308,7 @@ func redirectLog(path string) func() {
 	}
 }
 
-func newServer(kernel *Kernel) (*http.Server, error) {
+func newServer(p ports) (*http.Server, error) {
 	web, err := fs.Sub(webFiles, webDirName)
 	if err != nil {
 		return nil, err
@@ -303,7 +316,7 @@ func newServer(kernel *Kernel) (*http.Server, error) {
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(web))
 	for _, r := range routes {
-		mux.HandleFunc(r.pattern, r.handle(kernel))
+		mux.HandleFunc(r.pattern, r.handle(p))
 	}
 	return &http.Server{Handler: door(mux), ReadHeaderTimeout: headerTimeout}, nil
 }
@@ -324,39 +337,37 @@ func shutdown(server *http.Server) {
 	}
 }
 
-func handleCockpit(kernel *Kernel) http.HandlerFunc {
+func handleCockpit(p ports) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		chain, texts := kernel.State()
+		chain, texts := p.kernel.State()
 		writeJSON(w, http.StatusOK, evaluate(chain, texts, time.Now()))
 	}
 }
 
-func handleSignal[T any](toSignal func(T) Signal) func(*Kernel) http.HandlerFunc {
-	return func(kernel *Kernel) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			var request T
-			if err := readJSON(w, r, &request); err != nil {
-				writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
-				return
-			}
-			link, err := kernel.Send(toSignal(request))
-			respondWithLink(w, link, err)
+func handleMeasurement(p ports) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var request measurementRequest
+		if err := readJSON(w, r, &request); err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
+			return
 		}
+		link, err := p.kernel.Send(measurementSignal(request))
+		respondWithLink(w, link, err)
 	}
 }
 
-func handleGoal(kernel *Kernel) http.HandlerFunc {
+func handleGoal(p ports) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		draft, ok := readGoalDraft(w, r)
 		if !ok {
 			return
 		}
-		link, err := kernel.Send(goalSignal(draft))
+		link, err := p.kernel.Send(goalSignal(draft))
 		respondWithLink(w, link, err)
 	}
 }
 
-func handleGoalPreview(*Kernel) http.HandlerFunc {
+func handleGoalPreview(ports) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		draft, ok := readGoalDraft(w, r)
 		if !ok {
@@ -386,10 +397,6 @@ func goalSignal(draft GoalDraft) Signal {
 
 func measurementSignal(request measurementRequest) Signal {
 	return Signal{Kind: kindMeasurement, Source: sourceOwner, Target: request.Goal, Value: request.Value}
-}
-
-func textSignal(request textRequest) Signal {
-	return Signal{Kind: kindText, Source: sourceOwner, Text: &TextBody{Title: request.Title, Content: request.Content}}
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, target any) error {
@@ -479,6 +486,7 @@ const (
 	dayLayout      = "2006-01-02"
 	hashLength     = 64
 	maxNameRunes   = 60
+	maxTitleRunes  = 260
 	maxUnitRunes   = 20
 	maxTextRunes   = 200_000
 	maxAbsValue    = 1e12
@@ -667,7 +675,7 @@ func checkText(text *TextBody) Reason {
 		return reasonText
 	}
 	titleLength := utf8.RuneCountInString(text.Title)
-	titleValid := titleLength > 0 && titleLength <= maxNameRunes
+	titleValid := titleLength > 0 && titleLength <= maxTitleRunes
 	contentValid := strings.TrimSpace(text.Content) != "" && utf8.RuneCountInString(text.Content) <= maxTextRunes
 	return reasonIf(!titleValid || !contentValid, reasonText)
 }
@@ -1176,14 +1184,6 @@ type DayCount struct {
 	Count int    `json:"count"`
 }
 
-type TextSummary struct {
-	Title    string `json:"title"`
-	Content  string `json:"content"`
-	Lines    int    `json:"lines"`
-	Versions int    `json:"versions"`
-	Time     string `json:"time"`
-}
-
 type SystemStatus struct {
 	Owner     string       `json:"owner"`
 	Architect string       `json:"architect"`
@@ -1203,25 +1203,23 @@ type AreaStatus struct {
 }
 
 type Cockpit struct {
-	Areas   []AreaStatus  `json:"areas"`
-	ChainOK bool          `json:"chainOK"`
-	BreakAt int64         `json:"breakAt"`
-	Alerts  []Alert       `json:"alerts"`
-	Goals   []GoalStatus  `json:"goals"`
-	Events  []Event       `json:"events"`
-	Texts   []TextSummary `json:"texts"`
-	System  SystemStatus  `json:"system"`
+	Areas   []AreaStatus `json:"areas"`
+	ChainOK bool         `json:"chainOK"`
+	BreakAt int64        `json:"breakAt"`
+	Alerts  []Alert      `json:"alerts"`
+	Goals   []GoalStatus `json:"goals"`
+	Events  []Event      `json:"events"`
+	System  SystemStatus `json:"system"`
 }
 
 func evaluate(chain []Link, texts []TextVersion, now time.Time) Cockpit {
 	breakAt := firstBreak(chain, texts)
 	goals, systemGoals := splitGoals(goalStatuses(chain, now))
-	summaries := textSummaries(chain, texts)
 	return Cockpit{
-		Areas:   areaStatuses(chain, goals, summaries),
+		Areas:   areaStatuses(chain, goals, texts),
 		ChainOK: breakAt == 0, BreakAt: breakAt,
 		Alerts: alerts(breakAt, goals, systemGoals),
-		Goals:  goals, Events: events(chain, texts, now), Texts: summaries,
+		Goals:  goals, Events: events(chain, texts, now),
 		System: SystemStatus{
 			Owner: owner, Architect: architect, Healthy: breakAt == 0 && allDone(systemGoals),
 			Goals: systemGoals, LastScan: lastOfKind(chain, kindScan),
@@ -1232,7 +1230,7 @@ func evaluate(chain []Link, texts []TextVersion, now time.Time) Cockpit {
 }
 
 // areaStatuses counts the owner's work per area; a new area needs its own case here.
-func areaStatuses(chain []Link, goals []GoalStatus, texts []TextSummary) []AreaStatus {
+func areaStatuses(chain []Link, goals []GoalStatus, texts []TextVersion) []AreaStatus {
 	statuses := make([]AreaStatus, 0, len(areas))
 	for _, area := range areas {
 		status := AreaStatus{Area: area}
@@ -1240,9 +1238,11 @@ func areaStatuses(chain []Link, goals []GoalStatus, texts []TextSummary) []AreaS
 		case areaCockpit:
 			status.Work = len(goals)
 			status.Last = lastOwnerTime(chain, kindGoal, kindMeasurement)
-		case areaRapLab:
-			status.Work = len(texts)
+		case areaRap:
+			status.Work = len(distinctTitles(texts))
 			status.Last = lastOwnerTime(chain, kindText)
+		case areaRhymes:
+			status.Work = rhymeWordCount()
 		}
 		statuses = append(statuses, status)
 	}
@@ -1716,32 +1716,6 @@ func latestOfKind(chain []Link, kind string, limit int) []Link {
 		}
 	}
 	return found
-}
-
-func textSummaries(chain []Link, texts []TextVersion) []TextSummary {
-	times := map[int64]string{}
-	for _, link := range chain {
-		times[link.Seq] = link.Time
-	}
-	summaries := []TextSummary{}
-	for _, title := range distinctTitles(texts) {
-		latest, _ := latestText(texts, title)
-		summaries = append(summaries, TextSummary{
-			Title: title, Content: latest.Content, Lines: countLines(latest.Content),
-			Versions: countVersions(texts, title), Time: times[latest.Seq],
-		})
-	}
-	return summaries
-}
-
-func countVersions(texts []TextVersion, title string) int {
-	count := 0
-	for _, text := range texts {
-		if text.Title == title {
-			count++
-		}
-	}
-	return count
 }
 
 // =============================================================================
@@ -2376,7 +2350,339 @@ func periodOf(lower string) string {
 }
 
 // =============================================================================
-// 7. WINDOW
+// 7. LIBRARY
+//
+//	Task:         keep
+//	Input:        the folder Documents\LYKOS-BIBLIOTHEK, relative slash paths from the screen
+//	State:        reads and writes files only inside that folder; versions only via Kernel.Send
+//	Effect:       tree of folders and files; a saved file is first a TEXT link
+//	              (title = path), then written to disk; nothing is ever deleted
+//	Dependencies: kernel, file system
+//	Check:        TestLibraryStaysInside, TestLibrarySaveKeepsVersions, TestLibraryConflict
+//
+// Invariants:
+//
+//	L1  every path the screen sends resolves inside the library folder, else refused
+//	L2  a file is written only if its disk content still has the hash the editor opened
+//	L3  every written content is a version in the chain before it reaches the disk
+//	L4  create never overwrites: an existing name is refused
+// =============================================================================
+
+const (
+	libraryDirName = "LYKOS-BIBLIOTHEK"
+	nodeDir        = "dir"
+	nodeFile       = "file"
+	maxTreeNodes   = 20_000
+	maxFileBytes   = 1 << 20
+	hiddenPrefix   = "."
+	lineFeed       = "\n"
+	carriageFeed   = "\r\n"
+)
+
+var (
+	errOutside  = errors.New("path_outside")
+	errNotText  = errors.New("not_text")
+	errTooLarge = errors.New("too_large")
+	errExists   = errors.New("exists")
+	errConflict = errors.New("conflict")
+	errTooMany  = errors.New("too_many_nodes")
+)
+
+// Node is one row of the library tree.
+type Node struct {
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	Path     string `json:"path"`
+	Children []Node `json:"children,omitempty"`
+}
+
+type VersionView struct {
+	Seq     int64  `json:"seq"`
+	Time    string `json:"time"`
+	Lines   int    `json:"lines"`
+	Content string `json:"content"`
+}
+
+type FileView struct {
+	Path     string        `json:"path"`
+	Content  string        `json:"content"`
+	Hash     string        `json:"hash"`
+	Versions []VersionView `json:"versions"`
+}
+
+type saveRequest struct {
+	Path     string `json:"path"`
+	Content  string `json:"content"`
+	BaseHash string `json:"baseHash"`
+}
+
+type createRequest struct {
+	Path   string `json:"path"`
+	Folder bool   `json:"folder"`
+}
+
+func libraryDir() (string, error) {
+	documents, err := windows.KnownFolderPath(windows.FOLDERID_Documents, 0)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(documents, libraryDirName)
+	return dir, os.MkdirAll(dir, dirPerm)
+}
+
+// resolve enforces L1: "" is the root, everything else must be a local path below it.
+func resolve(root, rel string) (string, error) {
+	if rel == "" {
+		return root, nil
+	}
+	local := filepath.FromSlash(rel)
+	if !filepath.IsLocal(local) {
+		return "", errOutside
+	}
+	return filepath.Join(root, local), nil
+}
+
+func readTree(root string) (Node, error) {
+	count := 0
+	tree, err := readNode(root, "", &count)
+	tree.Name = libraryDirName
+	return tree, err
+}
+
+func readNode(root, rel string, count *int) (Node, error) {
+	node := Node{Name: path.Base(rel), Type: nodeDir, Path: rel, Children: []Node{}}
+	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
+		log.Printf("library: skip %q: %v", rel, err)
+		return node, nil
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), hiddenPrefix) || entry.Type()&fs.ModeSymlink != 0 {
+			continue
+		}
+		*count++
+		if *count > maxTreeNodes {
+			return node, errTooMany
+		}
+		child := Node{Name: entry.Name(), Type: nodeFile, Path: path.Join(rel, entry.Name())}
+		if entry.IsDir() {
+			child, err = readNode(root, child.Path, count)
+			if err != nil {
+				return node, err
+			}
+		}
+		node.Children = append(node.Children, child)
+	}
+	sortNodes(node.Children)
+	return node, nil
+}
+
+// sortNodes puts folders first, then names without regard to case.
+func sortNodes(nodes []Node) {
+	sort.SliceStable(nodes, func(i, j int) bool {
+		if nodes[i].Type != nodes[j].Type {
+			return nodes[i].Type == nodeDir
+		}
+		return strings.ToLower(nodes[i].Name) < strings.ToLower(nodes[j].Name)
+	})
+}
+
+func readText(full string) (string, error) {
+	info, err := os.Stat(full)
+	if err != nil {
+		return "", err
+	}
+	if info.IsDir() {
+		return "", errNotText
+	}
+	if info.Size() > maxFileBytes {
+		return "", errTooLarge
+	}
+	data, err := os.ReadFile(full)
+	if err != nil {
+		return "", err
+	}
+	if !utf8.Valid(data) || slices.Contains(data, 0) {
+		return "", errNotText
+	}
+	return string(data), nil
+}
+
+func contentHash(content string) string {
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:])
+}
+
+// keepLineEndings writes back the line endings the file had; the editor only knows "\n".
+func keepLineEndings(previous, content string) string {
+	if !strings.Contains(previous, carriageFeed) {
+		return content
+	}
+	return strings.ReplaceAll(strings.ReplaceAll(content, carriageFeed, lineFeed), lineFeed, carriageFeed)
+}
+
+func versionsOf(chain []Link, texts []TextVersion, title string) []VersionView {
+	times := map[int64]string{}
+	for _, link := range chain {
+		times[link.Seq] = link.Time
+	}
+	versions := []VersionView{}
+	for _, text := range slices.Backward(texts) {
+		if text.Title == title {
+			versions = append(versions, VersionView{Seq: text.Seq, Time: times[text.Seq], Lines: countLines(text.Content), Content: text.Content})
+		}
+	}
+	return versions
+}
+
+func fileView(p ports, rel string) (FileView, error) {
+	full, err := resolve(p.library, rel)
+	if err != nil {
+		return FileView{}, err
+	}
+	content, err := readText(full)
+	if err != nil {
+		return FileView{}, err
+	}
+	chain, texts := p.kernel.State()
+	return FileView{Path: rel, Content: content, Hash: contentHash(content), Versions: versionsOf(chain, texts, rel)}, nil
+}
+
+// saveFile enforces L2 and L3 in this order: hash check, chain, disk.
+func saveFile(p ports, request saveRequest) (FileView, error) {
+	full, err := resolve(p.library, request.Path)
+	if err != nil {
+		return FileView{}, err
+	}
+	current, err := readText(full)
+	if err != nil {
+		return FileView{}, err
+	}
+	if contentHash(current) != request.BaseHash {
+		return FileView{}, errConflict
+	}
+	content := keepLineEndings(current, request.Content)
+	if content == current {
+		return FileView{}, errUnchanged
+	}
+	text := &TextBody{Title: request.Path, Content: content}
+	if _, err := p.kernel.Send(Signal{Kind: kindText, Source: sourceOwner, Text: text}); err != nil && !errors.Is(err, errUnchanged) {
+		return FileView{}, err
+	}
+	if err := writeAtomic(full, []byte(content)); err != nil {
+		return FileView{}, err
+	}
+	return fileView(p, request.Path)
+}
+
+// createEntry enforces L4: O_EXCL for files, a stat check for folders.
+func createEntry(root string, request createRequest) error {
+	full, err := resolve(root, request.Path)
+	if err != nil || request.Path == "" {
+		return errOutside
+	}
+	if _, err := os.Stat(full); err == nil {
+		return errExists
+	}
+	if request.Folder {
+		return os.MkdirAll(full, dirPerm)
+	}
+	if err := os.MkdirAll(filepath.Dir(full), dirPerm); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(full, os.O_CREATE|os.O_EXCL|os.O_WRONLY, filePerm)
+	if err != nil {
+		return err
+	}
+	return file.Close()
+}
+
+func libraryStatus(err error) int {
+	switch {
+	case errors.Is(err, errConflict):
+		return http.StatusPreconditionFailed
+	case errors.Is(err, errUnchanged), errors.Is(err, errExists):
+		return http.StatusConflict
+	case errors.Is(err, errRejected):
+		return http.StatusUnprocessableEntity
+	case errors.Is(err, errOutside), errors.Is(err, errNotText), errors.Is(err, errTooLarge):
+		return http.StatusBadRequest
+	case errors.Is(err, fs.ErrNotExist):
+		return http.StatusNotFound
+	}
+	return http.StatusInternalServerError
+}
+
+func writeLibraryError(w http.ResponseWriter, err error) {
+	status := libraryStatus(err)
+	if status == http.StatusInternalServerError {
+		log.Printf("library: %v", err)
+	}
+	message := err.Error()
+	for _, known := range []error{errConflict, errUnchanged, errExists, errRejected, errOutside, errNotText, errTooLarge, fs.ErrNotExist} {
+		if errors.Is(err, known) {
+			message = known.Error()
+			break
+		}
+	}
+	writeJSON(w, status, errorResponse{Error: message})
+}
+
+func handleLibraryTree(p ports) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		tree, err := readTree(p.library)
+		if err != nil {
+			writeLibraryError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, tree)
+	}
+}
+
+func handleLibraryFile(p ports) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		view, err := fileView(p, r.URL.Query().Get("path"))
+		if err != nil {
+			writeLibraryError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, view)
+	}
+}
+
+func handleLibrarySave(p ports) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var request saveRequest
+		if err := readJSON(w, r, &request); err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
+			return
+		}
+		view, err := saveFile(p, request)
+		if err != nil {
+			writeLibraryError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, view)
+	}
+}
+
+func handleLibraryNew(p ports) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var request createRequest
+		if err := readJSON(w, r, &request); err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
+			return
+		}
+		if err := createEntry(p.library, request); err != nil {
+			writeLibraryError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, request)
+	}
+}
+
+// =============================================================================
+// 8. WINDOW
 //
 //	Task:         show
 //	Input:        cockpit URL, data dir, icon bytes (.ico)
@@ -2502,4 +2808,123 @@ func iconEdge(value byte) int {
 		return icoFullEdge
 	}
 	return int(value)
+}
+
+// =============================================================================
+// 9. RHYMES
+//
+//	Task:         rhyme
+//	Input:        reime/ (embedded): one word list per vowel, one word -> class map
+//	State:        none; the lists are read once and kept in memory
+//	Effect:       GET /api/rhymes serves every vowel with its words, split by class
+//	Dependencies: reime/ (embedded)
+//	Check:        TestRhymeListsLoad
+//
+// The lists come from the old web version (branch web, docs/*_one_syllable.json).
+// Grouping into rhyme families happens on the screen, like before.
+// =============================================================================
+
+const (
+	rhymeDirName     = "reime"
+	rhymeListSuffix  = "_one_syllable.json"
+	rhymeClassesFile = "word_classes.json"
+	classNoun        = "noun"
+	classVerb        = "verb"
+	classAdj         = "adj"
+)
+
+//go:embed reime
+var rhymeFiles embed.FS
+
+// rhymeVowels fixes the order on screen; umlauts are spelled out in file names.
+var rhymeVowels = []struct{ vowel, id string }{
+	{"a", "a"}, {"e", "e"}, {"i", "i"}, {"o", "o"}, {"u", "u"}, {"ä", "ae"}, {"ö", "oe"}, {"ü", "ue"},
+}
+
+// WordClasses splits one vowel list by word class; every slice keeps the list order.
+type WordClasses struct {
+	Noun  []string `json:"noun"`
+	Verb  []string `json:"verb"`
+	Adj   []string `json:"adj"`
+	Other []string `json:"other"`
+}
+
+// RhymeList is one vowel with its words, as the old /api/words served it.
+type RhymeList struct {
+	Vowel   string      `json:"vowel"`
+	ID      string      `json:"id"`
+	Count   int         `json:"count"`
+	Words   []string    `json:"words"`
+	Classes WordClasses `json:"classes"`
+}
+
+var rhymeCache = sync.OnceValues(func() ([]RhymeList, error) { return loadRhymeLists(rhymeFiles) })
+
+func handleRhymes(ports) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		lists, err := rhymeCache()
+		if err != nil {
+			log.Printf("rhymes: %v", err)
+			writeJSON(w, http.StatusInternalServerError, errorResponse{Error: err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, lists)
+	}
+}
+
+func rhymeWordCount() int {
+	lists, err := rhymeCache()
+	if err != nil {
+		return 0
+	}
+	total := 0
+	for _, list := range lists {
+		total += list.Count
+	}
+	return total
+}
+
+func loadRhymeLists(fsys fs.FS) ([]RhymeList, error) {
+	classes := map[string]string{}
+	if err := readEmbeddedJSON(fsys, rhymeClassesFile, &classes); err != nil {
+		return nil, err
+	}
+	lists := make([]RhymeList, 0, len(rhymeVowels))
+	for _, v := range rhymeVowels {
+		words := []string{}
+		if err := readEmbeddedJSON(fsys, v.id+rhymeListSuffix, &words); err != nil {
+			return nil, err
+		}
+		lists = append(lists, RhymeList{Vowel: v.vowel, ID: v.id, Count: len(words), Words: words, Classes: splitClasses(words, classes)})
+	}
+	return lists, nil
+}
+
+func readEmbeddedJSON(fsys fs.FS, name string, target any) error {
+	data, err := fs.ReadFile(fsys, path.Join(rhymeDirName, name))
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, target); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	return nil
+}
+
+// splitClasses sorts words into their classes; a word without class counts as other.
+func splitClasses(words []string, classes map[string]string) WordClasses {
+	split := WordClasses{Noun: []string{}, Verb: []string{}, Adj: []string{}, Other: []string{}}
+	for _, word := range words {
+		switch classes[word] {
+		case classNoun:
+			split.Noun = append(split.Noun, word)
+		case classVerb:
+			split.Verb = append(split.Verb, word)
+		case classAdj:
+			split.Adj = append(split.Adj, word)
+		default:
+			split.Other = append(split.Other, word)
+		}
+	}
+	return split
 }

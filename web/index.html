@@ -101,29 +101,71 @@
   </section>
 </main>
 
-<main id="area-raplab" class="area grid lab" hidden>
-  <section class="panel" data-panel="texts" id="panel-texts" hidden>
-    <h2><button class="panel-toggle" type="button">TEXTE</button></h2>
-    <div class="panel-body">
-      <ol class="list texts" id="texts"></ol>
+<main id="area-rap" class="area library" hidden>
+  <aside class="explorer" aria-label="Bibliothek">
+    <div class="explorer-head">
+      <select id="branch" aria-label="Zweig"></select>
+      <button id="lib-new" class="icon" type="button" title="Neu: Datei, oder Ordner mit / am Ende">+</button>
+      <button id="lib-search" class="icon" type="button" title="Filtern (Strg+K)">⌕</button>
     </div>
-  </section>
-  <section class="panel wide" data-panel="editor">
-    <h2><button class="panel-toggle" type="button">EDITOR</button></h2>
-    <div class="panel-body">
-      <form id="text-form" class="form">
-        <label>TITEL<input name="title" maxlength="60" required></label>
-        <label>TEXT<textarea name="content" rows="18" required></textarea></label>
-        <p class="hint" id="text-lines"></p>
-        <div class="buttons">
-          <button type="submit">FASSUNG SPEICHERN</button>
-          <button type="button" id="text-new">NEUER TEXT</button>
-        </div>
-      </form>
-      <p class="message" id="text-message" hidden></p>
+    <div class="filter-row">
+      <input id="lib-filter" placeholder="Filter" autocomplete="off" spellcheck="false" aria-label="Filter">
+      <button id="lib-key" class="key" type="button" title="Ins Filterfeld springen">STRG+K</button>
     </div>
+    <form id="lib-create" class="create-row" hidden>
+      <input name="name" placeholder="name.txt oder ordner/" autocomplete="off" spellcheck="false" aria-label="Neuer Name">
+    </form>
+    <p class="message" id="lib-message" hidden></p>
+    <div id="tree" class="tree" role="tree" tabindex="0" aria-label="Dateien"></div>
+  </aside>
+  <section class="editor">
+    <header class="editor-head">
+      <h2 id="file-path">KEINE DATEI GEÖFFNET</h2>
+      <span class="hint" id="file-lines"></span>
+      <button id="file-save" type="button" disabled>SPEICHERN</button>
+    </header>
+    <p class="message" id="file-message" hidden></p>
+    <textarea id="file-content" spellcheck="false" disabled aria-label="Inhalt"></textarea>
+    <h3>FASSUNGEN <span class="hint">· jede gespeicherte Fassung bleibt in der Kette</span></h3>
+    <ol class="list versions" id="versions"></ol>
   </section>
 </main>
+<main id="area-reime" class="area rhymes" hidden>
+  <div class="rhyme-bar" id="rhyme-bar">
+    <input id="rhyme-query" type="search" placeholder="REIM AUF: NACHT, AUS …" autocomplete="off" spellcheck="false" aria-label="Reim suchen">
+    <nav id="rhyme-classes" class="seg" aria-label="Wortart"></nav>
+    <nav id="rhyme-jump" class="seg" aria-label="Zu Vokal springen"></nav>
+    <div class="seg" aria-label="Linien">
+      <select id="rhyme-line" aria-label="Linienstil">
+        <option value="solid">── DURCHGEZOGEN</option>
+        <option value="dashed">╌╌ GESTRICHELT</option>
+        <option value="dotted">┈┈ GEPUNKTET</option>
+      </select>
+      <span class="hint" id="rhyme-edges"></span>
+      <button id="rhyme-edges-clear" class="chip" type="button" title="Alle Linien lösen">LÖSEN</button>
+    </div>
+    <div class="seg" id="rhyme-zoom" aria-label="Zoom">
+      <button class="chip" type="button" data-zoom="out" aria-label="Verkleinern">−</button>
+      <button class="chip" type="button" data-zoom="fit">ALLES</button>
+      <button class="chip" type="button" data-zoom="in" aria-label="Vergrößern">+</button>
+    </div>
+  </div>
+  <p class="message" id="rhyme-message" hidden></p>
+  <div id="rhyme-viewport" class="viewport">
+    <canvas id="rhyme-map" class="map" aria-hidden="true"></canvas>
+    <div id="rhyme-world" class="world"></div>
+  </div>
+  <p class="hint canvas-help" id="rhyme-hint"></p>
+</main>
+<template id="rhyme-win">
+  <article class="win">
+    <header class="win-head"><span class="win-vowel"></span><span class="win-count"></span></header>
+    <div class="win-body"></div>
+    <span class="anchor" data-side="top" data-slot="0"></span><span class="anchor" data-side="right" data-slot="0"></span>
+    <span class="anchor" data-side="bottom" data-slot="0"></span><span class="anchor" data-side="left" data-slot="0"></span>
+  </article>
+</template>
+<script src="canvas.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

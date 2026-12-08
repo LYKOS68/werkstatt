@@ -168,8 +168,9 @@ func TestTextVersions(t *testing.T) {
 	if len(store.texts) != 2 || cockpit.System.Counters.Texts != 1 || cockpit.System.Counters.Versions != 2 {
 		t.Fatalf("want 1 text with 2 versions, got %+v", cockpit.System.Counters)
 	}
-	if cockpit.Texts[0].Content != "Zeile eins\nZeile drei\n" || !cockpit.ChainOK {
-		t.Fatalf("latest text or chain wrong: %+v", cockpit.Texts[0])
+	latest, _ := latestText(texts, "Fluch")
+	if latest.Content != "Zeile eins\nZeile drei\n" || !cockpit.ChainOK {
+		t.Fatalf("latest text or chain wrong: %+v", latest)
 	}
 }
 
@@ -488,7 +489,7 @@ func TestEveryRouteBelongsToAnArea(t *testing.T) {
 
 func TestDoor(t *testing.T) {
 	kernel, _ := startTestKernel(t)
-	server, err := newServer(kernel)
+	server, err := newServer(ports{kernel: kernel, library: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -549,7 +550,129 @@ func TestAreasCarryWork(t *testing.T) {
 		t.Fatalf("areas: %+v", cockpit.Areas)
 	}
 	lab := cockpit.Areas[1]
-	if lab.ID != areaRapLab || lab.Work != 1 || lab.Last == "" {
+	if lab.ID != areaRap || lab.Work != 1 || lab.Last == "" {
 		t.Fatalf("raplab: %+v", lab)
+	}
+}
+
+// --- Rhymes (section 9) ----------------------------------------------------------
+
+func TestRhymeListsLoad(t *testing.T) {
+	lists, err := loadRhymeLists(rhymeFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lists) != len(rhymeVowels) || lists[0].Vowel != "a" {
+		t.Fatalf("lists: %d", len(lists))
+	}
+	for _, list := range lists {
+		split := len(list.Classes.Noun) + len(list.Classes.Verb) + len(list.Classes.Adj) + len(list.Classes.Other)
+		if list.Count == 0 || list.Count != len(list.Words) || split != list.Count {
+			t.Errorf("%s: count %d, words %d, classes %d", list.Vowel, list.Count, len(list.Words), split)
+		}
+	}
+	if got := splitClasses([]string{"Nacht", "gehn", "x"}, map[string]string{"Nacht": classNoun, "gehn": classVerb}); len(got.Noun) != 1 || len(got.Verb) != 1 || len(got.Other) != 1 {
+		t.Fatalf("split: %+v", got)
+	}
+}
+
+func TestRhymeRoute(t *testing.T) {
+	server := httptest.NewRecorder()
+	handleRhymes(ports{})(server, httptest.NewRequest(http.MethodGet, "/api/rhymes", nil))
+	if server.Code != http.StatusOK || !strings.Contains(server.Body.String(), `"vowel":"ü"`) {
+		t.Fatalf("status %d", server.Code)
+	}
+}
+
+// --- Library (section 7) ---------------------------------------------------------
+
+func libraryFixture(t *testing.T) ports {
+	t.Helper()
+	kernel, _ := startTestKernel(t)
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "LYRICS", "zwei-seelen.txt"), "Verdammt nochmal | ich habe zwei Seelen\r\n")
+	writeFile(t, filepath.Join(root, "REIMBUCH", "ust.txt"), "Brust / Lust / Frust\n")
+	writeFile(t, filepath.Join(root, ".versteckt", "x.txt"), "nicht zeigen")
+	return ports{kernel: kernel, library: root}
+}
+
+func TestLibraryTree(t *testing.T) {
+	p := libraryFixture(t)
+	tree, err := readTree(p.library)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tree.Children) != 2 || tree.Children[0].Name != "LYRICS" || tree.Children[0].Type != nodeDir {
+		t.Fatalf("tree: %+v", tree)
+	}
+	if file := tree.Children[0].Children[0]; file.Path != "LYRICS/zwei-seelen.txt" || file.Type != nodeFile {
+		t.Fatalf("file node: %+v", file)
+	}
+}
+
+func TestLibraryStaysInside(t *testing.T) {
+	p := libraryFixture(t)
+	for _, rel := range []string{"../geheim.txt", "LYRICS/../../x", "C:/Windows/win.ini", "/etc/passwd"} {
+		if _, err := fileView(p, rel); !errors.Is(err, errOutside) {
+			t.Errorf("%q: got %v, want errOutside", rel, err)
+		}
+		if err := createEntry(p.library, createRequest{Path: rel}); !errors.Is(err, errOutside) {
+			t.Errorf("create %q: got %v", rel, err)
+		}
+	}
+}
+
+func TestLibrarySaveKeepsVersions(t *testing.T) {
+	p := libraryFixture(t)
+	rel := "LYRICS/zwei-seelen.txt"
+	view, err := fileView(p, rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := saveFile(p, saveRequest{Path: rel, Content: "Verdammt nochmal | ich habe zwei Seelen\ntief in meiner Brust\n", BaseHash: view.Hash})
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk, _ := os.ReadFile(filepath.Join(p.library, "LYRICS", "zwei-seelen.txt"))
+	if string(disk) != "Verdammt nochmal | ich habe zwei Seelen\r\ntief in meiner Brust\r\n" {
+		t.Fatalf("disk content or line endings wrong: %q", disk)
+	}
+	if len(saved.Versions) != 1 || saved.Versions[0].Content != string(disk) || saved.Versions[0].Lines != 2 {
+		t.Fatalf("versions: %+v", saved.Versions)
+	}
+	if _, err := saveFile(p, saveRequest{Path: rel, Content: "tief in meiner Brust", BaseHash: view.Hash}); !errors.Is(err, errConflict) {
+		t.Fatalf("stale hash must conflict, got %v", err)
+	}
+	if _, err := saveFile(p, saveRequest{Path: rel, Content: string(disk), BaseHash: saved.Hash}); !errors.Is(err, errUnchanged) {
+		t.Fatalf("same content must be unchanged, got %v", err)
+	}
+	if verifyChain(p.kernel.Chain()) != 0 {
+		t.Fatal("chain broken after save")
+	}
+}
+
+func TestLibraryCreateNeverOverwrites(t *testing.T) {
+	p := libraryFixture(t)
+	if err := createEntry(p.library, createRequest{Path: "LYRICS/zwei-seelen.txt"}); !errors.Is(err, errExists) {
+		t.Fatalf("existing file: got %v", err)
+	}
+	if err := createEntry(p.library, createRequest{Path: "LYRICS/Neu", Folder: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := createEntry(p.library, createRequest{Path: "LYRICS/Neu/track.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	if view, err := fileView(p, "LYRICS/Neu/track.txt"); err != nil || view.Content != "" {
+		t.Fatalf("new file: %+v %v", view, err)
+	}
+}
+
+func TestLibraryRefusesBinary(t *testing.T) {
+	p := libraryFixture(t)
+	if err := os.WriteFile(filepath.Join(p.library, "beat.wav"), []byte{'R', 'I', 'F', 'F', 0, 1}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fileView(p, "beat.wav"); !errors.Is(err, errNotText) {
+		t.Fatalf("binary: got %v", err)
 	}
 }
