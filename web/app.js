@@ -59,8 +59,9 @@ const TEXT = {
   work: (area) => `${area.work} ${WORK_LABELS[area.id] || ""}${area.last ? ` · zuletzt ${dateText(area.last)}` : " · noch leer"}`,
   rhymeCount: (count, query) => (query ? `${count} TREFFER` : `${count} WÖRTER`),
   rhymeHits: (count) => `${count} TREFFER · WORT ANKLICKEN = SEINE REIME`,
-  rhymeHelp: "KOPF ZIEHEN = FENSTER VERSCHIEBEN · FREIE FLÄCHE ZIEHEN = BEWEGEN · MAUSRAD = ZOOM · PUNKT AM RAND ZIEHEN = LINIE · WORT ANKLICKEN = SEINE REIME",
+  rhymeHelp: "KOPF ZIEHEN = FENSTER VERSCHIEBEN · FREIE FLÄCHE ZIEHEN = BEWEGEN · MAUSRAD = ZOOM · PUNKT AM RAND ZU PUNKT ZIEHEN = LINIE · DOPPELKLICK AUF PUNKT = LINIE WEG · − + × AM KOPF · VOKAL = WIEDER ÖFFNEN",
   rhymeNone: "KEIN REIM IN DIESER GRUPPE.",
+  rhymeJump: "Fenster öffnen und hinspringen",
   rhymeEdges: (count) => `${count} ${count === 1 ? "LINIE" : "LINIEN"}`,
   streak: (days) => `SERIE ${days}`,
   identity: (system) => `ANKER ${system.owner} · ARCHITEKT ${system.architect} · ${system.counters.links} GLIEDER`,
@@ -1103,20 +1104,6 @@ function drawRhymes() {
   setText("rhyme-hint", query ? TEXT.rhymeHits(total) : TEXT.rhymeHelp);
 }
 
-// sharedLinks counts words two vowels share (Haus: a and u); the canvas draws them as faint lines.
-function sharedLinks(wins) {
-  const sets = wins.map((win) => new Set(win.list.words.map((word) => word.toLowerCase())));
-  const links = [];
-  for (let i = 0; i < wins.length; i++) {
-    for (let j = i + 1; j < wins.length; j++) {
-      let shared = 0;
-      sets[i].forEach((word) => { if (sets[j].has(word)) shared++; });
-      if (shared) links.push({ a: wins[i].el, b: wins[j].el, n: shared });
-    }
-  }
-  return links;
-}
-
 function classButton([cls, label]) {
   const button = element("button", "chip", "");
   button.type = "button";
@@ -1131,11 +1118,24 @@ function classButton([cls, label]) {
   return button;
 }
 
+// jumpButton opens a closed or collapsed window and centers it; pressed = window is on the canvas.
 function jumpButton(win) {
   const button = element("button", "chip", win.list.vowel);
   button.type = "button";
-  button.addEventListener("click", () => rhymes.canvas.focus(win.el));
+  button.dataset.id = win.list.id;
+  button.title = TEXT.rhymeJump;
+  button.addEventListener("click", () => {
+    rhymes.canvas.open(win.el);
+    rhymes.canvas.focus(win.el);
+  });
   return button;
+}
+
+function markJumpButtons() {
+  rhymes.wins.forEach((win) => {
+    const button = byId("rhyme-jump").querySelector(`[data-id="${win.list.id}"]`);
+    if (button) button.setAttribute("aria-pressed", String(!rhymes.canvas.isClosed(win.el)));
+  });
 }
 
 function showEdges({ status, count, result }) {
@@ -1172,8 +1172,9 @@ function placeRhymeWindows() {
   rhymes.wins.forEach((win, index) => {
     rhymes.canvas.add(win.el, (index % RHYME_COLUMNS) * RHYME_GAP.x, Math.floor(index / RHYME_COLUMNS) * RHYME_GAP.y);
   });
-  rhymes.canvas.setLinks(sharedLinks(rhymes.wins));
   rhymes.canvas.onEdges(showEdges);
+  rhymes.canvas.onWindows(markJumpButtons);
+  markJumpButtons();
 }
 
 async function loadRhymes() {

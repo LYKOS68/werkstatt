@@ -78,7 +78,7 @@ function createCanvas(viewport, world, map, { store = STORE, onMove = () => {}, 
     ctx.globalAlpha = 0.45
     for (const { a, b, n } of links) {
       const p = wins.get(a), q = wins.get(b)
-      if (!p || !q) continue
+      if (!p || !q || a.hidden || b.hidden) continue
       ctx.lineWidth = (1 + Math.log2(n)) / view.k
       ctx.beginPath()
       ctx.moveTo(p.x + p.w / 2, p.y + p.h / 2)
@@ -132,7 +132,7 @@ function createCanvas(viewport, world, map, { store = STORE, onMove = () => {}, 
 
   // anchorAt returns an anchor's world point and outward normal, read from the stored rectangle.
   const anchorAt = key => {
-    const parsed = parseKey(key), r = parsed && wins.get(byId.get(parsed.id))
+    const parsed = parseKey(key), el = parsed && byId.get(parsed.id), r = el && !el.hidden && wins.get(el)
     if (!r) return null
     const { side, slot } = parsed, t = slotPos(slot, slotCounts.get(sideKey(parsed.id, side)) ?? 1)
     return {
@@ -358,6 +358,64 @@ function createCanvas(viewport, world, map, { store = STORE, onMove = () => {}, 
     if (!pointers.size) viewport.classList.remove('is-panning')
   }
 
+  // Window controls: every window gets − / + (collapse, expand) and × (close) in its head.
+  // The state survives restarts; a closed window comes back through open(el).
+  const STATE_KEY = `${store}:windows`
+  const winState = (() => { try { return JSON.parse(localStorage.getItem(STATE_KEY)) ?? {} } catch { return {} } })()
+  let onWindows = () => {}
+  const saveWinState = () => { try { localStorage.setItem(STATE_KEY, JSON.stringify(winState)) } catch {} }
+  const ctl = (name, label, title) => {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = `win-ctl win-${name}`
+    b.dataset.ctl = name
+    b.textContent = label
+    b.title = title
+    b.setAttribute('aria-label', title)
+    return b
+  }
+  const addControls = el => {
+    const head = el.querySelector('.win-head')
+    if (!head || head.querySelector('.win-ctls')) return
+    const box = document.createElement('span')
+    box.className = 'win-ctls'
+    box.append(ctl('min', '−', 'Einklappen'), ctl('close', '×', 'Schließen'))
+    head.append(box)
+  }
+  // remeasure stores the window size after a layout change, so lines and anchors stay on the edge.
+  const remeasure = el => {
+    const r = wins.get(el)
+    if (r && !el.hidden) { r.w = el.offsetWidth; r.h = el.offsetHeight }
+  }
+  const applyWinState = el => {
+    const st = winState[el.dataset.id] ?? {}
+    el.hidden = !!st.closed
+    el.classList.toggle('is-collapsed', !!st.collapsed)
+    const min = el.querySelector('.win-min')
+    if (min) {
+      min.textContent = st.collapsed ? '+' : '−'
+      min.title = st.collapsed ? 'Ausklappen' : 'Einklappen'
+      min.setAttribute('aria-label', min.title)
+      min.setAttribute('aria-expanded', String(!st.collapsed))
+    }
+    remeasure(el)
+  }
+  const setWinState = (el, patch) => {
+    const id = el.dataset.id
+    winState[id] = { ...winState[id], ...patch }
+    saveWinState()
+    applyWinState(el)
+    emitEdges()
+    onWindows(el, winState[id])
+  }
+  const onControlClick = e => {
+    const b = e.target.closest('.win-ctl')
+    if (!b) return
+    const el = b.closest('.win'), st = winState[el.dataset.id] ?? {}
+    if (b.dataset.ctl === 'min') setWinState(el, { collapsed: !st.collapsed })
+    if (b.dataset.ctl === 'close') setWinState(el, { closed: true })
+  }
+
   const onWheelZoom = e => {
     if (e.target.closest('.win-body') && !e.ctrlKey) return
     e.preventDefault()
@@ -369,6 +427,15 @@ function createCanvas(viewport, world, map, { store = STORE, onMove = () => {}, 
   viewport.addEventListener('pointerup', onPointerUp)
   viewport.addEventListener('pointercancel', onPointerUp)
   viewport.addEventListener('wheel', onWheelZoom, { passive: false })
+  viewport.addEventListener('click', onControlClick)
+  // Double click on an anchor removes every line that ends there.
+  viewport.addEventListener('dblclick', e => {
+    const anchor = e.target.closest('.anchor')
+    if (!anchor) return
+    const key = anchorKey(anchor)
+    edges = edges.filter(x => x.a !== key && x.b !== key)
+    emitEdges('released')
+  })
   window.addEventListener('resize', onResize)
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { readColors(); update() })
   readColors()
@@ -379,8 +446,10 @@ function createCanvas(viewport, world, map, { store = STORE, onMove = () => {}, 
     add(el, x, y) {
       el.style.left = `${x}px`
       el.style.top = `${y}px`
+      addControls(el)
       wins.set(el, { x, y, w: el.offsetWidth, h: el.offsetHeight })
       byId.set(el.dataset.id, el)
+      applyWinState(el)
       syncSlots()
       update()
     },
@@ -429,11 +498,17 @@ function createCanvas(viewport, world, map, { store = STORE, onMove = () => {}, 
 
     setLinks(list) { links = list; update() },
 
+    // open brings a closed or collapsed window back; isClosed answers for buttons outside the canvas.
+    open(el) { setWinState(el, { closed: false, collapsed: false }) },
+    isClosed(el) { return !!winState[el.dataset.id]?.closed },
+    // onWindows(fn) is told (el, state) after every − / + / × or open.
+    onWindows(fn) { onWindows = fn },
+
     zoomBy(f) { const a = area(); zoomAt(f, a.x + a.w / 2, a.y + a.h / 2) },
 
     // fit shows all windows inside the free area.
     fit() {
-      const a = area(), pad = 24, rs = [...wins.values()]
+      const a = area(), pad = 24, rs = [...wins].filter(([el]) => !el.hidden).map(([, r]) => r)
       if (!rs.length) return animateTo({ x: a.x + a.w / 2, y: a.y + a.h / 2, k: 1 })
       const x0 = Math.min(...rs.map(r => r.x)), y0 = Math.min(...rs.map(r => r.y))
       const x1 = Math.max(...rs.map(r => r.x + r.w)), y1 = Math.max(...rs.map(r => r.y + r.h))

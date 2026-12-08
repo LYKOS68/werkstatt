@@ -306,3 +306,17 @@ body:has(#area-reime:not([hidden])) .where { visibility: hidden; }
 .anchor.is-linked::after { background: var(--accent-light); border-color: var(--accent-light); }
 .anchor[data-slot]:not([data-slot="0"])::after { border-style: dashed; }
 .anchor:hover::after, .anchor.is-target::after { transform: scale(1.5); border-color: var(--accent-light); }
+
+/* Window controls (canvas.js adds them to every window): − / + collapse, × close */
+.win-ctls { display: flex; gap: 4px; margin-left: auto; }
+.win-head .win-count { margin-left: auto; }
+.win-head .win-count + .win-ctls { margin-left: 8px; }
+.win-ctl {
+  width: 24px; height: 24px; padding: 0; font: inherit; font-size: 15px; line-height: 1; cursor: pointer;
+  color: var(--accent-light); background: rgba(0, 0, 0, 0.45); border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
+}
+.win-ctl:hover, .win-ctl:focus-visible { border-color: var(--accent-light); outline: none; }
+.win-close:hover { color: var(--warning); border-color: var(--warning); }
+.win.is-collapsed { height: auto; }
+.win.is-collapsed .win-body { display: none; }
+#rhyme-jump .chip[aria-pressed="false"] { opacity: 0.45; border-style: dashed; }

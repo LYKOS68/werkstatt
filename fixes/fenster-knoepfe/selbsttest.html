@@ -1,0 +1,38 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{background:#02070c;color:#cfeeff;font-family:Consolas}.win{width:260px;height:160px;border:1px solid #3cc4ff;margin:12px;display:inline-block;vertical-align:top}.win-head{display:flex;padding:6px;background:#0b3a52}#log{color:#ff0;font-size:14px}</style></head><body>
+<article class="win" id="a"><header class="win-head"><span>FENSTER A</span></header><div class="win-body">Inhalt A</div></article>
+<article class="win" id="b"><header class="win-head"><span>FENSTER B</span></header><div class="win-body">Inhalt B</div></article>
+<pre id="log"></pre>
+<script src="fenster-knoepfe.js"></script>
+<script>
+localStorage.clear();
+const out = [];
+const ok = (name, cond) => out.push((cond ? "OK   " : "FAIL ") + name);
+const vis = (id) => getComputedStyle(document.getElementById(id)).display !== "none";
+setTimeout(() => {
+  const a = document.getElementById("a"), b = document.getElementById("b");
+  ok("Knoepfe an A", a.querySelectorAll(".fk-ctl").length === 2);
+  a.querySelector('[data-ctl="close"]').click();
+  ok("A geschlossen", !vis("a"));
+  const dockBtn = document.querySelector(".fk-dock button");
+  ok("Leiste zeigt 'FENSTER A'", dockBtn && dockBtn.textContent === "FENSTER A");
+  setTimeout(() => {
+    const again = document.querySelector(".fk-dock button");
+    ok("Leiste stabil (kein Neuzeichnen)", again === dockBtn);
+    again.click();
+    ok("A wieder offen", vis("a"));
+    ok("Leiste weg", !document.querySelector(".fk-dock"));
+    b.querySelector('[data-ctl="min"]').click();
+    ok("B eingeklappt", !vis("b") || getComputedStyle(b.querySelector(".win-body")).display === "none");
+    ok("B Knopf zeigt +", b.querySelector('[data-ctl="min"]').textContent === "+");
+    b.querySelector('[data-ctl="min"]').click();
+    ok("B ausgeklappt", getComputedStyle(b.querySelector(".win-body")).display !== "none");
+    const c = document.createElement("article"); c.className = "win"; c.id = "c";
+    c.innerHTML = '<header class="win-head"><span>NEU</span></header><div>x</div>';
+    document.body.append(c);
+    setTimeout(() => {
+      ok("spaeter eingefuegtes Fenster bekommt Knoepfe", c.querySelectorAll(".fk-ctl").length === 2);
+      document.getElementById("log").textContent = out.join("\n");
+    }, 300);
+  }, 300);
+}, 300);
+</script></body></html>
